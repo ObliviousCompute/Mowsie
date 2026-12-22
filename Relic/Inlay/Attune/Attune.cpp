@@ -1,0 +1,251 @@
+#include "Relic/Inlay/Attune/Attune.hpp"
+#include "Relic/Shell/Refract/Refract.hpp"
+#include <algorithm>
+#include "Relic/Shell/Prism/Prism.hpp"
+#include <iostream>
+#include <sstream>
+#include <iomanip>
+#include <cctype>
+
+namespace Relic {
+std::string SharedKindName(SharedKind kind){return kind==SharedKind::Field?"Field":"Mowsie";}
+std::string EncodeShared(const SharedObject& item){
+    return SharedKindName(item.Kind)+":"+item.Name+":"+Core::Hex(item.Address);
+}
+std::optional<SharedObject> FacetReference(const Core::Key& address,std::string_view name,SharedKind kind){
+    if(!Core::ValidPublicName(name)||name.find(':')!=name.npos||address==Core::Key{})return {};
+    Core::Bytes wire{static_cast<Core::Byte>(kind==SharedKind::Field?'2':'1'),':'};
+    wire.insert(wire.end(),name.begin(),name.end());wire.push_back(':');
+    wire.insert(wire.end(),address.begin(),address.end());
+    return SharedObject{kind,address,std::string(name),std::move(wire)};
+}
+std::optional<SharedObject> DecodeShared(std::string_view text){
+    while(!text.empty()&&std::isspace(static_cast<unsigned char>(text.front())))text.remove_prefix(1);
+    while(!text.empty()&&std::isspace(static_cast<unsigned char>(text.back())))text.remove_suffix(1);
+    const bool field=text.starts_with("Field:");
+    if(!field&&!text.starts_with("Mowsie:"))return {};
+    text.remove_prefix(field?6:7);
+    const auto split=text.find(':');if(split==text.npos||text.size()!=split+65)return {};
+    auto bytes=FromHex(text.substr(split+1));if(!bytes||bytes->size()!=32)return {};
+    return FacetReference(Prism::Prefix(*bytes),text.substr(0,split),field?SharedKind::Field:SharedKind::Mowsie);
+}
+std::optional<SharedObject> DecodeEvidenceReference(std::span<const Core::Byte> b){
+    if(b.size()<36||b.size()>51||(b[0]!='1'&&b[0]!='2')||b[1]!=':'||b[b.size()-33]!=':')return {};
+    return FacetReference(Prism::Prefix(b.last(32)),std::string_view(reinterpret_cast<const char*>(b.data()+2),b.size()-35),
+        b[0]=='2'?SharedKind::Field:SharedKind::Mowsie);
+}
+
+Attune::Attune(std::filesystem::path fields,std::size_t dust,std::size_t pending,
+                 std::size_t assemblies,std::size_t completed)
+    :WireFocus(pending,assemblies,completed),Geometry(Custody),FieldPath(fields),DexFile(fields.empty()?std::filesystem::path{}:fields.parent_path()/"Dex.conf") {
+    WireFocus.SetDustWindow(dust);
+}
+std::vector<Core::Key> Attune::Interests() const {
+    std::vector<Core::Key> arcs;
+    for (const auto& [arc,facet]:Geometry.Facets) {
+        if (facet.Flag==Mode::Blocked || (facet.Flag!=Mode::Retained && facet.Type.Particles.empty())) continue;
+        if (!Custody.OwnsKey(arc) && !Geometry.HasWorm(arc) && Geometry.Classification(arc)!=FacetKind::Scribe)
+            arcs.push_back(arc);
+    }
+    return arcs; // Facets already orders each Arc exactly once.
+}
+bool Attune::SetFacetInterest(const Core::Key& arc,Relic::Mode state,std::string name){
+    auto& prism=Geometry;
+    if(!prism.Contains(arc) && WireFocus.SlotOverrides().contains(arc)){WireFocus.ForgetSlots(arc);}
+    prism.SetName(arc,std::move(name));
+    prism.SetInterest(arc,state);
+    if(state==Mode::Retained && Udp && !Custody.OwnsKey(arc) && !Geometry.Resolved(arc))Udp->Request(std::span<const Core::Key>(&arc,1));
+    if(state==Mode::Transient && Geometry.HasField(arc) && !Geometry.ShouldRetain(arc))SaveSingularity(arc);
+    return SaveGeometry();
+}
+void Attune::SetFieldSlots(const Core::Key& arc,std::size_t count){
+    if(!Geometry.Contains(arc))return;
+    WireFocus.SetSlots(arc,count);
+    SaveGeometry();
+}
+void Attune::Contact(const Core::Key& key){
+    if(!Udp || Geometry.Blocked(key))return;
+    const auto endpoint=Geometry.ScribeEndpoint(key);if(!endpoint)return;
+    Udp->Announce(*endpoint);
+    Udp->Request(Interests(),std::span<const Origin>(&*endpoint,1));
+}
+void Attune::OpenNetwork(const std::string& bind,std::uint16_t port){
+    Udp=std::make_unique<Relic::Refract>(bind,port,WireFocus);
+    Udp->Attach(Geometry);
+}
+void Attune::ServiceInterests(Time now){
+    for(const auto& field:Geometry.FieldArcs())if(Geometry.State(field)==Mode::Transient && Geometry.ShouldRetain(field))Geometry.SetInterest(field,Mode::Retained);
+    if(Geometry.Sweep(now))Recite();
+    std::vector<Core::Key> forgotten;
+    for(const auto& [arc,count]:WireFocus.SlotOverrides())if(!Geometry.Contains(arc))forgotten.push_back(arc);
+    for(const auto& arc:forgotten)WireFocus.ForgetSlots(arc);
+    if(!forgotten.empty())SaveGeometry();
+    for(const auto& field:Geometry.FieldArcs()){
+        if(!Geometry.Contains(field) || Geometry.Dissolved(field,now)){
+            if(!FieldPath.empty())std::filesystem::remove(FieldPath/(Core::Hex(field)+".singularity"));
+            Geometry.ForgetField(field);
+            WireFocus.Reopen(field);
+        }
+    }
+}
+
+void Attune::HandleConversation(const WormEvent& event,const Origin& from){
+    if(event.Type==WormEvent::Kind::Invited){
+        SaveGeometry();
+        if(Udp)try{
+            if(const auto owner=Custody.PublicArc()){
+                if(auto self=FacetReference(*owner,Custody.Name(*owner))){
+                    WormMessage intro;intro.Kind=WormKind::Facet;intro.Payload=self->Wire;
+                    std::copy_n(owner->begin(),8,intro.SenderPrefix.begin());
+                    Geometry.Commit(event.Address,Geometry.Prepare(event.Address,std::move(intro)));
+                    SaveGeometry();
+                }
+            }
+            // Publish already includes the selected routes as well as the reply.
+            if(const auto* head=Geometry.FindWorm(event.Address))Udp->Publish(*head,from);
+        }catch(const std::exception&){}
+    }else if(event.Type==WormEvent::Kind::Updated)SaveGeometry();
+}
+bool Attune::Follow(const Relic::SharedObject& item){
+    if(Geometry.Blocked(item.Address)||!FacetReference(item.Address,item.Name,item.Kind))return false;
+    auto name=item.Name;
+    if(Geometry.Classification(item.Address)==FacetKind::Unknown){
+        Geometry.SetName(item.Address,name);
+        Geometry.Facets.at(item.Address).Kind=item.Kind==SharedKind::Field?FacetKind::Field:FacetKind::Mowsie;
+    }else if(auto old=Geometry.NameFor(item.Address);old&&!old->empty())name=*old;
+    if(!SetFacetInterest(item.Address,Relic::Mode::Retained,name))return false;
+    if(Udp&&Geometry.Resolved(item.Address)&&!Custody.OwnsKey(item.Address))
+        Udp->Request(std::span<const Core::Key>(&item.Address,1));
+    return true;
+}
+
+void Attune::RememberField(Core::Hash address,bool acquire){
+    if(address==Core::Hash{} || !Geometry.HasField(address))return;
+    for(const auto& key:Custody.IdentityKeys())Custody.Bind(address,key);
+    const auto* name=Geometry.NameFor(address);
+    const bool fresh=!name || name->empty();
+    Geometry.SetName(address,Geometry.Describe(address).Name);
+    Geometry.Facets.at(address).Kind=FacetKind::Field;
+    if(acquire && fresh && !Geometry.Blocked(address))Geometry.SetInterest(address,Mode::Retained);
+    if(!Geometry.Blocked(address) && Custody.PublicArc())try{
+        const auto bound=Geometry.Activate(address);
+        if(bound.Result==Core::Notice::Advanced)SaveSingularity(address);
+        if(Udp)Relic::Project(*Udp,bound);
+    }catch(const std::exception& e){std::cerr<<"Field identity binding: "<<e.what()<<'\n';}
+    if(!Recite())std::cerr<<"Could not save admitted Field's Facet\n";
+    if(acquire && fresh && Udp && Geometry.State(address)==Mode::Retained){
+        const auto& state=Geometry.Core.Fields().at(address).Current;
+        if(!state.Strings.empty() && state.IsBirthState(state.Strings.begin()->first))
+            Udp->Supply(Geometry.FieldEvidence(address),Geometry.Morph(),false);
+    }
+}
+
+void Attune::ExpireMemory(){ServiceInterests();}
+
+void Attune::PollNetwork(const ViewEvents& view) {
+    if(!Udp)return;
+    const auto note=[&](std::string text){if(view.Note)view.Note(std::move(text));};
+    const auto inputs=Udp->Poll();
+    std::vector<std::span<const Core::Byte>> spans;for(const auto& item:inputs)if(item.First)spans.emplace_back(item.Input.first);
+    auto batch=Geometry.Core.Prepare(spans);
+    for(const auto& [next,prepared,first]:inputs){
+        const auto& bytes=next.first;
+        const auto& from=next.second;
+        Refract::Encounter encounter;
+        try {encounter=Udp->Collect(bytes,from,&prepared);}catch(const std::exception& e){note(e.what());continue;}
+        if(const auto* event=std::get_if<WormEvent>(&encounter)){
+            HandleConversation(*event,from);
+            if(view.Conversation)view.Conversation(*event,from);
+            continue;
+        }
+        if (const auto* evidence = std::get_if<EvidenceEvent>(&encounter))
+            Deliver(view, *evidence, from, bytes.size());
+    }
+    Recover(view);
+}
+
+void Attune::Recover(const ViewEvents& view) {
+    if (!Udp) return;
+    for (const auto& item : WireFocus.TakeRecovered()) {
+        const auto event = Udp->Resume(item);
+        Deliver(view, event, item.HeaderSource, 0); // no extra bytes received
+    }
+}
+
+void Attune::Deliver(const ViewEvents& view, const EvidenceEvent& observed, const Origin& from, std::size_t size) {
+    if (view.Evidence) view.Evidence(observed, from, size);
+    if (observed.Type != EvidenceEvent::Kind::Economic || !observed.EconomicOutcome) return;
+
+    const auto& outcome = *observed.EconomicOutcome;
+    // Preserve the same save-before-projection boundary for intact and repaired evidence.
+    if (outcome.Recordable() && observed.EconomicField && Geometry.HasField(*observed.EconomicField)) {
+        try {
+            SaveSingularity(*observed.EconomicField);
+        } catch (const std::exception& error) {
+            std::cerr << "Economic state was admitted but not saved: " << error.what() << '\n';
+            return;
+        }
+    }
+    try {
+        Relic::Project(*Udp, outcome, from, true);
+    } catch (const std::exception& error) {
+        std::cerr << "Economic projection failed: " << error.what() << '\n';
+    }
+    if (!observed.StartingField) return;
+    const auto address = *observed.StartingField;
+    RememberField(address, false);
+    if (view.Field) view.Field(address);
+    if (view.Note) view.Note("Field observed: " + Geometry.Describe(address).Name + " (no transfer)");
+}
+
+void Attune::Service(Time now,const ViewEvents& view){
+    if(now>=NextDirectory){
+        NextDirectory=now+std::chrono::microseconds(6553600);
+        if(Geometry.DirectoryChanged && Recite())Geometry.DirectoryChanged=false;
+    }
+    if(now>=NextMemorySweep){
+        NextMemorySweep=now+Relic::Focus::AssemblyLifetime;
+        if(view.BeforeExpiry)view.BeforeExpiry();
+        try{ServiceInterests(now);}catch(const std::exception& e){if(view.Note)view.Note(e.what());}
+        if(view.AfterExpiry)view.AfterExpiry();
+    }
+    if(Udp && now>=NextHeartbeat){
+        NextHeartbeat=now+Prism::Reachability;
+        try{Udp->Announce();}catch(const std::exception& ex){if(view.Note)view.Note(ex.what());}
+    }
+    if(Udp){
+        std::erase_if(WormHeartbeats,[&](const auto& entry){return !Geometry.HasWorm(entry.first) || Geometry.Blocked(entry.first);});
+        for(const auto& arc:Geometry.Worms())if(!Geometry.Blocked(arc) && now>=WormHeartbeats[arc]){
+            WormHeartbeats[arc]=now+Hex::RandomDelay(Refract::RefreshMin,Refract::RefreshMax);
+            try{if(const auto* head=Geometry.FindWorm(arc))Udp->Publish(*head);else Udp->Publish(Geometry.Snapshot(arc));}catch(const std::exception& ex){if(view.Note)view.Note(ex.what());}
+        }
+    }
+    if(Udp)Udp->Align();else {const auto capacity=Geometry.SetCapacity();WireFocus.ResizeSet(capacity);Geometry.RefreshSet();}
+    for(const auto& field:WireFocus.TakeExpired(&Geometry.Core))
+        if(view.Diagnostic)view.Diagnostic("RX BUCKET TIMEOUT  "+Core::Hex(field).substr(0,12)+"  655ms");
+    Recover(view);
+}
+void Attune::RefreshHeartbeat(bool announce){
+    const auto arc=Custody.PublicArc();
+    if (!arc) return;
+    if (announce && Udp && !Geometry.Blocked(*arc)) Udp->Announce();
+    else Geometry.SetSelfHeartbeat(Geometry.Pulse(*arc));
+}
+
+Core::Outcome Attune::Submit(const Relic::LocalQuarkIntent& intent){
+    if(Geometry.Blocked(intent.Field) || Geometry.Blocked(intent.Recipient))return {Core::Notice::Irrelevant,{}, {},"Inactive Facet"};
+    if(Geometry.Core.AwaitingReplacement(intent.Field) && Geometry.Facets.at(intent.Field).Type.Purge)throw Core::Fault(Core::ErrorKind::Continuum,"Field acquisition pending");
+    if(Geometry.Core.Fields().at(intent.Field).Current.Frozen(intent.Recipient))throw Core::Fault(Core::ErrorKind::Continuum,"recipient frozen after equivocation");
+    const auto bytes=Core::Packet::QuarkPacket(Custody.Advance(intent,Geometry.Personal(intent.Field,intent.Sender))).Encode();
+    auto event=Geometry.CollectEconomic(WireFocus,bytes);
+    if(!event.EconomicOutcome)throw std::runtime_error(event.Reason.empty()?"local evidence refused":event.Reason);
+    auto outcome=std::move(*event.EconomicOutcome);
+    if(outcome.Progressed()){
+        // Never publish a spend whose admitted position could not be saved.
+        try{SaveSingularity(intent.Field);}
+        catch(const std::exception& e){throw std::runtime_error(std::string("Local Quark admitted but NOT projected; storage failed: ")+e.what());}
+        if(Udp)Project(*Udp,outcome);
+    }
+    return outcome;
+}
+}

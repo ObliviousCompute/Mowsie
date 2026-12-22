@@ -1,45 +1,84 @@
 # Mowsie
 
-Mowsie is a native Android prototype of an identity and Field-based value interface. Its custom interface uses a crystal, Ω shutter, floating orbs, and a scrollable Cache activity chamber.
+Mowsie is an experimental peer-to-peer application for exchanging messages
+and test value. Each peer maintains its own state and evaluates the evidence
+it receives. No central server decides which transfers a peer accepts.
 
-**Current status:** Interactive demonstration. Field balances, Peers, Lanterns, and activity records are fictional presentation data. The Scan → Confirm → Message → Send → Sent flow is simulated. **No Salt is transferred, no transaction is signed or broadcast, and a Sent result is not proof of delivery or admission.**
+| Start here | What it does |
+| --- | --- |
+| **[C++ Observer](Observer/) · 0.4.0** | The active Linux implementation. Build from this repository’s root to run the terminal interface and [Relic](Relic/) engine. |
+| **[APK Observer](APK-Observer/) · Android demo** | A separate Kotlin interface prototype. Its transfers are simulated. It does **not** connect to C++ peers. |
 
-## Features
+The Android package’s `1.0` is its own historical version label, not a Mowsie
+network release. Do not share identities, profiles or recovery words between
+these implementations.
 
-- Local identity generation and 12-word BIP39 recovery, with an Ed25519 public identity derived using a provisional Mowsie path.
-- A local Secret gate for casual access control, with Android Keystore-backed encryption of stored identity material. It is not a hardened password vault.
-- Public-identity QR display, customizable colors and image copying.
-- Live QR recognition through the camera, plus clipboard QR-image recognition.
-- Interactive transfer walkthrough with amount slider, optional message, and persistent **Sent ✓** review.
-- Scrollable example Fields, Peers, Lanterns, and transaction histories.
-- Custom shutter and crystal interface, including the sealed landscape view.
+**Use a fresh profile and test data only.** This is research software, not a
+wallet for real funds. No live peer addresses are bundled. To see peers
+interact without joining a network, build the C++ application and run the
+[local demo](#try-the-local-demo).
 
-## Open in Android Studio
+## Build and test on Linux
 
-1. Open the project folder (the directory containing `settings.gradle.kts`).
-2. Allow Android Studio to sync Gradle and install the required Android SDK components.
-3. Build and install the `app` module on an Android device (Android 7.0 / API 24 or newer).
-4. Grant camera permission when using **Scan**. To try the walkthrough, show your own Mowsie QR on another screen and scan it with your phone.
+Use a C++20 compiler, CMake 3.20 or newer, OpenSSL 3 (Crypto), and libsodium.
+Install the development headers as well as the libraries. GTK 4 and pkg-config
+are optional for the desktop clipboard helper.
 
-The Gradle wrapper is included. A full Android build is not verified by this archive's cleanup process.
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+./Mowsie.sh --help
+```
+
+## Try the local demo
+
+```sh
+./Demo/Demo.sh
+```
+
+The demo starts local peers with a disposable profile in a separate network
+namespace. It needs Linux user namespaces, `unshare`, and `ip` from iproute2.
+Press **Enter** at the demo secret prompt. The demo stops rather than falling back
+to the host network if it cannot create the namespace.
+
+## Run C++ Observer
+
+For a disposable local session, use a new profile directory outside the checkout:
+
+```sh
+export XDG_CONFIG_HOME="$(mktemp -d)"
+./Mowsie.sh --bind 127.0.0.1 --listen 42424
+```
+
+This directory is temporary. Keep it private and do not rely on it for persistent storage. Without an override,
+profiles normally live in `~/.config/Observer`. This version uses `port`,
+`origins`, and `relayBytesPerSecond` in `Dex.conf`. A zero relay limit means
+unlimited. Earlier setting names are not migrated. Without `--bind`, Observer
+listens on all IPv4 interfaces.
+
+On the top row, use **Left/Right** to select Prism, Relic, or Focus. With
+**Relic** selected, **Enter** opens Trace. It shows local traffic, peer
+endpoints, and relay rates. **Esc** backs out. Keep Trace output private.
+
+To join a test network, copy `Invoke` to `Invoke.local`, set a
+`Bootstrap:IPv4:port` line under `[Scribes]` to a known peer, and set
+`MOWSIE_INVOKE` to the full path to that file **before creating the profile**.
+Use a bind address reachable by your test peers. Do not commit a live seed,
+a profile, or recovery words.
 
 ## Source map
 
-| File | Responsibility |
+| Directory | Responsibility |
 | --- | --- |
-| `ControlPanel.kt` | Activity entry point and component coordination |
-| `Lock.kt`, `DoorSurfaces.kt` | Physical shutter, tabs, landscape seal and surfaces |
-| `Crystal.kt`, `Orbs.kt` | Crystal and orb visuals/animations |
-| `Chamber.kt`, `Cache.kt`, `CacheActivity.kt` | Chamber navigation and activity display |
-| `Scan.kt`, `ScanProtocol.kt`, `Transfer.kt` | QR recognition and simulated transfer UI |
-| `GenesisStore.kt`, `MowsieIdentity.kt`, `GenesisWords.kt` | Local identity storage, derivation and recovery helpers |
-| `Settings.kt` | Appearance, Secret and Recovery UI; Stasis is not yet implemented |
-| `PulpData.kt` | **Synthetic UI data only**; not authorized balances or network state |
+| [Observer](Observer/) | C++ terminal interface, session and controls |
+| [Relic/Shell](Relic/Shell/) | UDP, routing, reassembly and the Prism peer view |
+| [Relic/Inlay](Relic/Inlay/) | Local identity, storage and lifecycle |
+| [Relic/Core](Relic/Core/) | Field state, validation and economic transitions |
+| [Demo](Demo/) | Local demo and regression checks |
+| [APK-Observer](APK-Observer/) | Standalone Kotlin prototype, Gradle project, artwork and demo APK |
 
-Editable vector source artwork is in `Artwork/`. Android raster resources are under `app/src/main/res/`.
+## License
 
-## Development boundaries
-
-The current identity format and derivation path are provisional, not a production currency protocol. A scanned Mowsie-format public key identifies a payload's structure, not cryptographic proof that its claimed owner controls the key. Real evidence admission, transfers, synchronization, and the Soulcrum engine are not included in this UI prototype.
-
-No license file is included in this package. Choose and add a license explicitly before publishing if you want others to have open-source reuse rights.
+Mowsie is licensed under the [Apache License, Version 2.0](LICENSE).
+See [third-party notices](THIRD_PARTY.md) for the bundled English word list.

@@ -1,0 +1,6 @@
+[Photons]
+254:40 213:47 248:71 203:68 248:48
+216:69 232:0 250:2 208:42 130:44
+[Scribes]
+# Add a known Scribe before first launch, for example:
+# Bootstrap:127.0.0.1:42424

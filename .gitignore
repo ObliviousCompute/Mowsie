@@ -30,7 +30,31 @@ Thumbs.db
 
 # Built packages and local archives
 *.apk
-!MowsieDEMO.apk
+!/APK-Observer/MowsieDEMO.apk
 *.aab
 *.apks
 *.zip
+.kotlin/
+
+# Out-of-tree CMake builds and local executables
+/build-*/
+/cmake-build-*/
+/.cache/
+/CMakeUserPresets.json
+/CMakeFiles/
+/CMakeCache.txt
+/compile_commands.json
+/Mowsie
+/MowsieClipboard
+/DemoSeed
+
+# Local notes, seed overrides and runtime data (never ignore Observer source)
+/HANDOFF.md
+/Invoke.local
+/Observer/Invoke
+/Observer/Fields/
+Dex.conf
+.observer.*
+*.singularity
+*.log
+*.core
