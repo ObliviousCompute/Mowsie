@@ -4,24 +4,8 @@ namespace Mowsie {
 
 
     std::string Interface::ClipCells(std::string_view value,int width){
-        if(width<=0)return {};
-        std::vector<std::string_view> cells;
-        for(std::size_t i=0;i<value.size();){
-            const auto b=static_cast<unsigned char>(value[i]);
-            const std::size_t n=b<128?1:b>=240?4:b>=224?3:2;
-            if(i+n>value.size())break;
-            bool valid=true;
-            for(std::size_t j=1;j<n;++j)
-                if((static_cast<unsigned char>(value[i+j])&0xc0)!=0x80)valid=false;
-            if(!valid)break;
-            cells.push_back(value.substr(i,n));i+=n;
-        }
-        if(static_cast<int>(cells.size())<=width)return std::string(value);
-        std::string out;
-        for(int i=0;i<width-1;++i)out+=cells[static_cast<std::size_t>(i)];
-        return out+"…";
+        return CellMetrics::Ellipsize(value,width);
     }
-
 
     // Amber Mass is an unsigned 4-byte integer. Commas are presentation only.
     std::optional<std::uint32_t> Interface::ParsePortalMass(std::string_view digits){
@@ -37,17 +21,7 @@ namespace Mowsie {
     }
 
 
-    // Find the rendered cell for a numeric digit. Formatting commas are never
-    // represented in the editable cursor, so movement naturally skips them.
-    int Interface::GroupedDigitCell(std::string_view grouped,std::size_t digit){
-        std::size_t seen=0;
-        for(std::size_t i=0;i<grouped.size();++i)if(grouped[i]>='0'&&grouped[i]<='9'){
-            if(seen++==digit)return static_cast<int>(i);
-        }
-        return 0;
-    }
-
-
+    // The editor indexes raw digits; commas are display only.
     std::string Interface::PortalGroupedMass(std::string_view digits){
         std::string result;
         for(std::size_t i=0;i<digits.size();++i){

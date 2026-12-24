@@ -2,7 +2,7 @@
 
 ## BIP-39 English word list
 
-[Glyphs.inc](Relic/Inlay/Hex/Glyphs.inc) contains the 2,048 words from the
+[Crumbs.inc](Relic/Inlay/Hex/Crumbs.inc) contains the 2,048 words from the
 [BIP-39 English list](https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt).
 [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) credits
 Marek Palatinus, Pavol Rusnak, Aaron Voisine and Sean Bowe and specifies the MIT License.

@@ -41,7 +41,7 @@ enum class Phase {Browse,Unlock,NewSecret,ConfirmNew,OldSecret,ResetNew,ResetCon
                   RevealSecret,Revealed,Copied,RecoveryWords,Invalid};
 }
 struct TitleMenu {
-    std::filesystem::path Root;
+    std::filesystem::path File;
     bool Fresh;
     Entropy Candidate{};
     std::string Identity;
@@ -58,11 +58,11 @@ struct TitleMenu {
     std::array<std::string,12> RecoveryDraft{};
     int RecoverySlot=0;
     Shard::Mesh Mesh;
-    explicit TitleMenu(std::filesystem::path root,bool attached=false,std::string_view identity={}):Root(std::move(root)),Fresh(!attached&&!Relic::Crumb::Exists(Root/"Invoke")),Attached(attached),Recover(Fresh){
+    explicit TitleMenu(std::filesystem::path root,bool attached=false,std::string_view identity={}):File(std::move(root)),Fresh(!attached&&!Relic::Crumb::Exists(File)),Attached(attached),Recover(Fresh){
         Load(ThemeConfig);
         if(Attached)Identity=identity;
         else if(Fresh){Candidate=Relic::Crumb::Random();Identity=RootKey(Candidate);}
-        else Identity=Relic::Crumb::PublicIdentity(Root/"Invoke");
+        else Identity=Relic::Crumb::PublicIdentity(File);
         StartSecret();
     }
     ~TitleMenu(){Wipe(Input);Wipe(First);Wipe(Words);Wipe(Pending);
@@ -81,7 +81,7 @@ struct TitleMenu {
         std::string phrase;
         for(const auto& draft:RecoveryDraft){
             const auto word=Relic::Crumb::CompleteWord(draft);
-            if(!word)throw std::runtime_error("Complete all twelve Crumb words");
+            if(!word)throw std::runtime_error("Complete all 12 Crumbs");
             if(!phrase.empty())phrase+=' ';
             phrase+=*word;
         }
@@ -124,33 +124,27 @@ struct TitleMenu {
             auto& draft=RecoveryDraft[static_cast<std::size_t>(RecoverySlot)];
             if(draft.empty())return; // Extra spaces in pasted phrases are harmless.
             const auto completed=Relic::Crumb::CompleteWord(draft);
-            if(!completed){Message="Unknown Crumb word";return;}
+            if(!completed){Message="Unknown Crumb";return;}
             draft=*completed;
             if(RecoverySlot<11)++RecoverySlot;
             Message.clear();return;
         }
+        auto& draft=RecoveryDraft[static_cast<std::size_t>(RecoverySlot)];
+        auto end=draft.size(); // Arrows navigate slots; each word edits at its end.
         if(key=="backspace"){
-            auto& draft=RecoveryDraft[static_cast<std::size_t>(RecoverySlot)];
-            if(!draft.empty())draft.pop_back();
+            if(!draft.empty())Runes{draft,end}.Key(key,16);
             else if(RecoverySlot>0)--RecoverySlot;
             Message.clear();return;
         }
-        if(key.size()==1 && key[0]>='A' && key[0]<='Z'){
-            const char c=static_cast<char>(key[0]-'A'+'a');
-            if(RecoveryDraft[static_cast<std::size_t>(RecoverySlot)].size()<16)
-                RecoveryDraft[static_cast<std::size_t>(RecoverySlot)]+=c;
-            Message.clear();return;
-        }
-        if(key.size()==1 && key[0]>='a' && key[0]<='z'){
-            if(RecoveryDraft[static_cast<std::size_t>(RecoverySlot)].size()<16)
-                RecoveryDraft[static_cast<std::size_t>(RecoverySlot)]+=key[0];
+        if(key.size()==1 && ((key[0]>='A'&&key[0]<='Z')||(key[0]>='a'&&key[0]<='z'))){
+            const char ch=static_cast<char>(std::tolower(static_cast<unsigned char>(key[0])));
+            Runes{draft,end}.Key(std::string_view(&ch,1),16);
             Message.clear();
         }
     }
     void StartSecret(){
         Clear();Message.clear();Choice=0;
         State=Fresh?Phase::NewSecret:(Reset?Phase::OldSecret:Phase::Unlock);
-
     }
     void Change(){
         if(Choice==0 && !Fresh){Reset=!Reset;StartSecret();}
@@ -163,7 +157,7 @@ struct TitleMenu {
         else {Done=true;Result=Detach?TitleResult::Detach:TitleResult::Exit;}
     }
     Entropy Unlock(){
-        auto entropy=Relic::Crumb::Unlock(Root/"Invoke",Input);
+        auto entropy=Relic::Crumb::Unlock(File,Input);
         if(Attached && RootKey(entropy)!=Identity){
             OPENSSL_cleanse(entropy.data(),entropy.size());
             throw std::runtime_error("Secret does not match this Relic");
@@ -174,6 +168,12 @@ struct TitleMenu {
         if(first!=second){Message="Secrets did not match";return false;}
         if(first.size()>32){Message="Secret must be at most 32 bytes";return false;}
         return true;
+    }
+    void FinishProfile(){
+        if(Recovered && !Fresh)Relic::Crumb::ReplaceSecret(File,Candidate,Input);
+        else Relic::Crumb::Create(File,Candidate,Relic::Crumb::OptionalSecret(Input));
+        if(!Attached)Selected=CrumbSelection{Candidate};
+        Done=true;Result=TitleResult::Resume;
     }
     void Submit(){
         if(State==Phase::Copied || State==Phase::Invalid){
@@ -186,7 +186,6 @@ struct TitleMenu {
             return;
         }
         if(State==Phase::Browse){StartAction();return;}
-        // An empty Secret is a deliberate user choice; only mnemonic input is required.
         if(State==Phase::RecoveryWords){
             if(!RecoveryAttempted && !RecoveryReady()){
                 // One Paste attempt always advances to Validate, even when
@@ -214,13 +213,7 @@ struct TitleMenu {
                 Message.clear();
             }else if(State==Phase::ConfirmNew){
                 if(!ConfirmedSecret(First,Input)){Wipe(Input);return;}
-                if(Recovered && !Fresh)Relic::Crumb::ReplaceSecret(Root/"Invoke",Candidate,Input);
-                else {
-                    if(Relic::Crumb::Exists(Root/"Invoke"))throw std::runtime_error("Crumb already exists");
-                    Relic::Crumb::Create(Root/"Invoke",Candidate,Input);
-                }
-                if(!Attached)Selected=CrumbSelection{Candidate};
-                Done=true;Result=TitleResult::Resume;
+                FinishProfile();
             }else if(State==Phase::OldSecret){
                 auto entropy=Unlock();
                 OPENSSL_cleanse(entropy.data(),entropy.size());
@@ -231,8 +224,8 @@ struct TitleMenu {
             }else if(State==Phase::ResetConfirm){
                 // Existing Secret is in First. New Secret is carried in Words.
                 if(!ConfirmedSecret(Words,Input)){Wipe(Input);return;}
-                Relic::Crumb::ChangeSecret(Root/"Invoke",First,Input);
-                Clear();Message="Secret changed";Reset=false;
+                Relic::Crumb::ChangeSecret(File,First,Input);
+                Clear();Reset=false;Message.clear();
             }else if(State==Phase::RevealSecret){
                 auto entropy=Unlock();
                 Words=Relic::Crumb::Words(entropy);
@@ -246,7 +239,7 @@ struct TitleMenu {
                 const auto recoveredKey=RootKey(Candidate);
                 if(!Fresh && recoveredKey!=Identity){OPENSSL_cleanse(Candidate.data(),Candidate.size());State=Phase::Invalid;Message.clear();return;}
                 Identity=recoveredKey;
-                Clear();Choice=0;Recovered=true;Reset=false;State=Phase::NewSecret;Message="Crumb recovered; choose a secret";
+                Clear();Choice=0;Recovered=true;Reset=false;State=Phase::NewSecret;Message.clear();
             }
         }catch(const std::exception& e){
             // Recovery gets one validation attempt, with a simple result.
@@ -285,15 +278,14 @@ struct TitleMenu {
             }
             if(key=="backspace"){
                 if(!Input.empty()){
-                    std::size_t at=Input.size()-1;
-                    while(at>0 && (static_cast<unsigned char>(Input[at])&0xc0)==0x80)--at;
+                    const auto at=Runes::Previous(Input,Input.size());
                     OPENSSL_cleanse(Input.data()+at,Input.size()-at);
                     Input.resize(at);
                 }
                 return;
             }
             if(!key.empty() && key!="left" && key!="right" && key!="esc"){
-                if(Input.size()+key.size()<=32)Input.append(key);
+                auto end=Input.size();Runes{Input,end}.Insert(key,32);
                 Message.clear();
             }
             return;
@@ -314,7 +306,7 @@ struct TitleMenu {
     std::string Prompt() const{
         switch(State){
             case Phase::NewSecret:return "Tell me a secret";
-            case Phase::ConfirmNew:case Phase::ResetConfirm:return "Confirm secret";
+            case Phase::ConfirmNew:case Phase::ResetConfirm:return "Confirm your secret";
             case Phase::OldSecret:return "Old secret";
             case Phase::ResetNew:return "New secret";
             case Phase::RevealSecret:return "What's your secret?";
@@ -340,13 +332,17 @@ struct TitleMenu {
                 const int y=row+i/4*3;
                 const bool active=State==Phase::RecoveryWords&&i==RecoverySlot;
                 c.PutSlot(y,col+(i<9),std::to_string(i+1),Palette::SecondaryInactive);
-                c.PutSlot(y,col+2,word.empty()?"…":word,active?Palette::Focus:Palette::SecondaryInactive);
+                // Keep even an overlong draft and its end mark in this 17-cell slot.
+                auto shown=std::string_view(word);
+                if(shown.size()>14)shown.remove_prefix(shown.size()-14);
+                c.PutSlot(y,col+2,shown.empty()?"…":shown,active?Palette::Secondary:Palette::SecondaryInactive);
+                if(active)c.PutCursor(y,col+2,shown,shown.size());
                 if(active&&!word.empty()&&completed&&*completed!=word)
-                    c.PutSlot(y,col+2+static_cast<int>(word.size()),"→"+completed->substr(word.size()),Palette::SecondaryInactive);
+                    c.PutSlot(y,col+3+static_cast<int>(word.size()),"→"+completed->substr(word.size()),Palette::SecondaryInactive);
                 if(State==Phase::RecoveryWords)c.Target(col,row+i/4*3,col+15,row+i/4*3,10+i);
             }
         }else{
-            // The recovery words are only visible after an explicit password check.
+            // Reveal is always deliberate, even without a Secret.
             std::istringstream in(Words);std::string word;std::vector<std::string> items;
             while(in>>word)items.push_back(word);
             // English BIP39 words are at most eight ASCII cells. Keep a
@@ -388,7 +384,10 @@ struct TitleMenu {
             c.PutCursor(buttonTop+4,Canvas::CenterX(c.Width));
         }else{
             const int count=std::min(32,Window::Cells(Input));
-            c.PutSlot(buttonTop+4,Canvas::CenterX(c.Width,count),Canvas::Repeat("•",count),Palette::SecondaryInactive);
+            const auto mask=Canvas::Repeat("•",count);
+            const int maskX=Canvas::CenterX(c.Width,count);
+            c.PutSlot(buttonTop+4,maskX,mask,Palette::SecondaryInactive);
+            c.PutCursor(buttonTop+4,maskX,mask,mask.size());
         }
     }
     void Click(int x,int y){
@@ -440,7 +439,7 @@ struct TitleMenu {
             }
         }
     }
-    void Tick(){if(Pending=="\033"&&Clock::now()-EscapeSince>60ms){Pending.clear();Key("esc");}}
+    void Tick(){if(Pending=="\033"&&Clock::now()-EscapeSince>=Flux<6>){Pending.clear();Key("esc");}}
     std::optional<CrumbSelection> Run(){
         Canvas::Reset();RawTerminal terminal;
         // Ask terminals to mark pasted text so embedded newlines do not submit
@@ -458,7 +457,8 @@ struct TitleMenu {
                 if(!c.Show())break;
             }
             pollfd pfd{STDIN_FILENO,POLLIN,0};
-            const auto polled=poll(&pfd,1,Pending=="\033"?40:33);
+            const auto deadline=(Pending=="\033"?EscapeSince:Clock::now())+Flux<6>;
+            const auto polled=WaitUntil(&pfd,1,deadline);
             if(polled<0){if(errno==EINTR)continue;throw std::runtime_error("title input poll failed");}
             if(pfd.revents&(POLLHUP|POLLERR|POLLNVAL))break;
             if(polled>0 && (pfd.revents&POLLIN)){

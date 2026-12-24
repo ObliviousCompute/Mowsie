@@ -110,7 +110,7 @@ Horizon::Batch Horizon::Prepare(const std::vector<std::span<const Byte>>& inputs
             if(candidates.size()>1 && candidates.contains(field) && candidates.at(field)==i){
                 const auto& local=fields.at(field);
                 if(auto ready=Medium.Evaluate(local, std::get<QuarkMessage>(item.Evidence->Content).Receipt);ready && ready->State){
-                    item.Base=local.Fingerprint;item.Candidate=std::move(ready);
+                    item.Bias=local.Fingerprint;item.Candidate=std::move(ready);
                 }
             }
         }catch(const Fault&){} // ordinary intake handles rejected/unknown/stale evidence
@@ -120,7 +120,7 @@ Horizon::Batch Horizon::Prepare(const std::vector<std::span<const Byte>>& inputs
 Change Horizon::Admit(Void::Position& local,const Quark& q){
     if(BatchEvidence)for(auto& item:*BatchEvidence)if(item.Candidate && item.Evidence){
         const auto* prepared=std::get_if<QuarkMessage>(&item.Evidence->Content);
-        if(prepared && prepared->Receipt==q && item.Base==local.Fingerprint){
+        if(prepared && prepared->Receipt==q && item.Bias==local.Fingerprint){
             auto ready=std::move(*item.Candidate);item.Candidate.reset();return Medium.Collapse(local, std::move(ready));
         }
     }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Mowsie VERSION 0.4.0 LANGUAGES CXX)
+project(Mowsie VERSION 0.4.5 LANGUAGES CXX)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 find_library(SODIUM_LIBRARY NAMES sodium libsodium libsodium.so.23 REQUIRED)
 # Core links only to fundamental primitives, never the private identity or lifecycle implementation.
@@ -13,12 +13,22 @@ endif()
 add_subdirectory(Relic/Core Core)
 add_library(RelicIdentity STATIC
   Relic/Shell/Refract/Refract.cpp Relic/Shell/Shard/Shard.cpp Relic/Shell/Focus/Focus.cpp Relic/Shell/Prism/Prism.cpp
-  Relic/Inlay/Covet/Covet.cpp Relic/Inlay/Invoke/Invoke.cpp Relic/Inlay/Attune/Attune.cpp)
+  Relic/Inlay/Covet/Covet.cpp Relic/Inlay/Invoke/Invoke.cpp Relic/Inlay/Invoke/Records.cpp Relic/Inlay/Invoke/Glyph.cpp Relic/Inlay/Attune/Attune.cpp)
 target_compile_features(RelicIdentity PUBLIC cxx_std_20)
 target_include_directories(RelicIdentity PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(RelicIdentity PUBLIC Core)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(RelicIdentity PRIVATE -Wall -Wextra -Wconversion -Wshadow)
+endif()
+
+# Unicode display data is part of Lens, not the network protocol.
+add_library(LensCells STATIC Observer/Lens/Charms/Emoji.cpp)
+target_compile_features(LensCells PUBLIC cxx_std_20)
+target_include_directories(LensCells PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+# The bare build-tree executable uses the same first-run seed as an install.
+if(NOT CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  configure_file(Invoke Invoke COPYONLY)
 endif()
 
 # Single production executable.
@@ -28,6 +38,7 @@ add_executable(Mowsie
   Observer/Crumb/Crumb.cpp
   Observer/Lens/Clipboard/Clipboard.cpp
   Observer/Prism/Prism.cpp
+  Observer/Lens/Charms/Charms.cpp
   Observer/Relic/Relic.cpp
   Observer/Core/Core.cpp
   Observer/Lens/Render.cpp
@@ -36,20 +47,64 @@ add_executable(Mowsie
   Observer/Lens/Formatting.cpp
   Observer/Shard/Shard.cpp)
 target_include_directories(Mowsie PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(Mowsie PRIVATE RelicIdentity)
+target_link_libraries(Mowsie PRIVATE RelicIdentity LensCells)
 target_compile_definitions(Mowsie PRIVATE MOWSIE_VERSION="${PROJECT_VERSION}")
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(Mowsie PRIVATE -Wall -Wextra -Wconversion -Wshadow)
 endif()
 
-option(MOWSIE_BUILD_DEMO "Build DemoSeed" ON)
-if(MOWSIE_BUILD_DEMO)
+option(BUILD_TESTING "Build regression tests" OFF)
+if(BUILD_TESTING)
   enable_testing()
-  add_subdirectory(Demo)
-  add_test(NAME PrismLifecycle COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/Demo/Verify.sh" "$<TARGET_FILE:DemoSeed>")
+  foreach(probe Optics Parallax Positions Continuum Glyph OptionalSecret)
+    add_executable(${probe} Tests/${probe}.cpp)
+    target_link_libraries(${probe} PRIVATE RelicIdentity)
+  endforeach()
+  add_test(NAME Continuum COMMAND Continuum)
+  add_test(NAME Glyph COMMAND Glyph)
+  add_test(NAME OptionalSecret COMMAND OptionalSecret)
   add_test(NAME Optics COMMAND Optics)
   add_test(NAME Parallax COMMAND Parallax)
   add_test(NAME Positions COMMAND Positions)
+  add_executable(ShellView Tests/ShellView.cpp)
+  target_compile_features(ShellView PRIVATE cxx_std_20)
+  target_include_directories(ShellView PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME ShellView COMMAND ShellView)
+  add_executable(ScribeNames Tests/ScribeNames.cpp)
+  target_link_libraries(ScribeNames PRIVATE RelicIdentity)
+  add_test(NAME ScribeNames COMMAND ScribeNames)
+  add_executable(Merit Tests/Merit.cpp)
+  target_link_libraries(Merit PRIVATE RelicIdentity)
+  add_test(NAME Merit COMMAND Merit)
+  add_executable(FrozenWorm Tests/FrozenWorm.cpp)
+  target_link_libraries(FrozenWorm PRIVATE RelicIdentity)
+  add_test(NAME FrozenWorm COMMAND FrozenWorm)
+  add_executable(Portable Tests/Portable.cpp)
+  target_link_libraries(Portable PRIVATE RelicIdentity)
+  add_test(NAME Portable COMMAND Portable)
+  add_executable(HexTime Tests/HexTime.cpp)
+  target_link_libraries(HexTime PRIVATE RelicIdentity)
+  add_test(NAME HexTime COMMAND HexTime)
+  add_executable(Runes Tests/Runes.cpp)
+  target_link_libraries(Runes PRIVATE RelicIdentity LensCells)
+  add_test(NAME Runes COMMAND Runes)
+  add_executable(RunesMouse Tests/RunesMouse.cpp)
+  target_link_libraries(RunesMouse PRIVATE LensCells)
+  add_test(NAME RunesMouse COMMAND RunesMouse)
+  add_executable(RunesCaret Tests/RunesCaret.cpp)
+  target_link_libraries(RunesCaret PRIVATE LensCells)
+  add_test(NAME RunesCaret COMMAND RunesCaret)
+  add_executable(Charms Tests/Charms.cpp)
+  target_link_libraries(Charms PRIVATE LensCells)
+  target_include_directories(Charms PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME Charms COMMAND Charms)
+  add_executable(CharmGrid Tests/CharmGrid.cpp)
+  target_link_libraries(CharmGrid PRIVATE LensCells)
+  add_test(NAME CharmGrid COMMAND CharmGrid)
+  add_executable(CharmsAtlas Tests/CharmsAtlas.cpp)
+  target_link_libraries(CharmsAtlas PRIVATE LensCells)
+  add_test(NAME CharmsAtlasVte COMMAND ${CMAKE_COMMAND} -E env --unset=TMUX TERM=xterm-256color VTE_VERSION=8403 $<TARGET_FILE:CharmsAtlas> vte)
+  add_test(NAME CharmsAtlasTmux COMMAND ${CMAKE_COMMAND} -E env TERM=tmux-256color $<TARGET_FILE:CharmsAtlas> tmux)
 endif()
 
 # Keep headless builds independent of desktop libraries.
@@ -61,6 +116,8 @@ if(MOWSIE_BUILD_CLIPBOARD)
   endif()
   if(TARGET PkgConfig::GTK4)
     add_executable(MowsieClipboard Observer/Lens/Clipboard/Helper.cpp)
+    target_compile_features(MowsieClipboard PRIVATE cxx_std_20)
+    target_include_directories(MowsieClipboard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(MowsieClipboard PRIVATE PkgConfig::GTK4)
     add_dependencies(Mowsie MowsieClipboard)
     install(TARGETS MowsieClipboard RUNTIME DESTINATION .)

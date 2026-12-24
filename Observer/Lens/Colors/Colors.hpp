@@ -17,8 +17,8 @@ inline std::array<int,3> HueRgb(int index) {
             static_cast<int>(std::round((g+m)*255)),
             static_cast<int>(std::round((b+m)*255))};
 }
-inline std::string RgbEscape(const std::array<int,3>& rgb){
-    return "\033[38;2;"+std::to_string(rgb[0])+";"+std::to_string(rgb[1])+";"+std::to_string(rgb[2])+"m";
+inline std::string RgbEscape(const std::array<int,3>& rgb,bool background=false){
+    return (background?"\033[48;2;":"\033[38;2;")+std::to_string(rgb[0])+";"+std::to_string(rgb[1])+";"+std::to_string(rgb[2])+"m";
 }
 inline std::array<int,3> MixRgb(const std::array<int,3>& a,const std::array<int,3>& b,double t){
     t=std::clamp(t,0.0,1.0);

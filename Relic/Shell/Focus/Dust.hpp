@@ -16,7 +16,7 @@ struct Dust {
     std::map<Core::Hash,Entry> Seen;
     Visit Record(const Core::Hash& fingerprint,const Origin* from=nullptr,std::size_t limit=0) {
         const auto now=Prism::Clock::now();
-        if(now-Last>=Prism::Reachability/10){Order.clear();Seen.clear();}
+        if(now-Last>=Hex::Flux<4>){Order.clear();Seen.clear();}
         auto [it,fresh]=Seen.try_emplace(fingerprint);
         if(fresh){
             Order.push_back(fingerprint);

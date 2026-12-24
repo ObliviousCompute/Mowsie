@@ -188,6 +188,14 @@ EvidenceEvent Shard::Economic(Prism& prism,Focus& focus,std::span<const Core::By
     const auto field=Prism::Prefix(bytes.subspan(offset));
     if(bytes.size()>=offset+field.size() && prism.Blocked(field))return Reject("blocked Facet");
     const Intake incoming{prism,focus,transport,from,field};
+    const auto snapshot=[&](std::span<const Core::Byte> body,std::shared_ptr<const FocusOrigins> sources,bool assembled){
+        EvidenceEvent event;
+        try{event=incoming.Snapshot(body,std::move(sources),assembled);}
+        catch(const std::exception& error){event=Reject(error.what());}
+        event.Snapshot=true;
+        event.EconomicField=field;
+        return event;
+    };
     try {
         switch(kind){
         case Kind::Invalid:case Kind::Pending:return Reject("");
@@ -196,7 +204,7 @@ EvidenceEvent Shard::Economic(Prism& prism,Focus& focus,std::span<const Core::By
         case Kind::Quark:case Kind::AntiMatter:
             return {Event::Economic,incoming.Particle(bytes,prepared),{},0,{},field};
         case Kind::Snapshot:
-            return incoming.Snapshot(bytes,std::move(origins));
+            return snapshot(bytes,std::move(origins),false);
         case Kind::Fragment:break;
         default:return {};
         }
@@ -209,7 +217,7 @@ EvidenceEvent Shard::Economic(Prism& prism,Focus& focus,std::span<const Core::By
         if(chunk.State==Focus::Status::Busy)return Busy(field);
         if(chunk.State==Focus::Status::Fresh || chunk.State==Focus::Status::Complete)prism.ExtendSearch(field);
         if(chunk.Snapshot){
-            auto event=incoming.Snapshot(*chunk.Snapshot,chunk.Origins,true);
+            auto event=snapshot(*chunk.Snapshot,chunk.Origins,true);
             if(event.Type==Event::Rejected)focus.ApplyVerdict(*chunk.Snapshot,chunk.Origins.get(),false);
             return event;
         }

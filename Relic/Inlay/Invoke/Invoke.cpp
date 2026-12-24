@@ -23,7 +23,7 @@ std::filesystem::path ProfileHome(){
 
 
 void Attune::Bootstrap(const std::filesystem::path& seed){
-    if(DexFile.empty() && !seed.empty()){
+    if(!Portable() && DexFile.empty() && !seed.empty()){
         // Keep the seed-file priority (host spelling, then numeric port).
         // Live topology and subsequent sends use only binary Origins.
         std::map<std::pair<std::string,std::uint16_t>,Origin> routes;
@@ -46,8 +46,12 @@ void Attune::Bootstrap(const std::filesystem::path& seed){
     if(Udp){Udp->Announce();NextHeartbeat=Prism::Clock::now()+Prism::Reachability;Udp->Request(Interests());}
 }
 bool Attune::Recite() const {
-    if(DexFile.empty())return true;
+    if(!Portable() && DexFile.empty())return true;
     std::ostringstream out;
+    if(Portable()){
+        out<<(Custody.Indexed?"[Glyph]\n":"[Stasis]\n")<<Core::Hex(GlyphID)<<"\n[Compute]\n"<<ComputeRows;
+        if(!ComputeRows.empty() && ComputeRows.back()!='\n')out<<'\n';
+    }
     out<<"[Photons]\n"<<PhotonRows<<"[Scribes]\n";
     for(const auto& [arc,f]:Geometry.Facets){
         if(Custody.OwnsKey(arc)||Geometry.Classification(arc)==FacetKind::Field)continue;
@@ -59,18 +63,22 @@ bool Attune::Recite() const {
     out<<"[Roster]\n";
     for(const auto& [arc,f]:Geometry.Facets){
         const auto kind=Geometry.Classification(arc);
-        if(kind==FacetKind::Worm || (!f.Remembered.empty()&&kind!=FacetKind::Field) || f.Flag==Mode::Transient)continue;
+        if(kind==FacetKind::Worm || (!f.Remembered.empty()&&kind!=FacetKind::Field) || (f.Flag==Mode::Transient && !Portable()))continue;
         if(const auto object=FacetReference(arc,f.Text,kind==FacetKind::Field?SharedKind::Field:SharedKind::Mowsie))
             out<<EncodeShared(*object)<<'\n';
     }
     out<<"[Interests]\n";
     for(const auto& [arc,f]:Geometry.Facets){
-        if(Geometry.HasWorm(arc)&&f.Flag!=Mode::Blocked)continue;
-        if(f.Flag==Mode::Transient&&f.Remembered.empty())continue;
+        const bool worm=Geometry.HasWorm(arc);
+        // A Scale restores private access, not the user's Merit choice.
+        // Worms have no [Roster] row to carry an implicit pin in legacy profiles.
+        if(!worm && f.Flag==Mode::Transient && f.Remembered.empty() &&
+           (!Portable() || f.Text.empty() || Geometry.Classification(arc)==FacetKind::Worm))continue;
         const char* state=f.Flag==Mode::Blocked?"Blocked":f.Flag==Mode::Retained?"Pinned":"Transient";
-        const char* type=f.Kind==FacetKind::Field?"Field":f.Kind==FacetKind::Scribe?"Scribe":
-                         f.Kind==FacetKind::Worm?"Worm":"Mowsie";
-        if(f.Flag==Mode::Retained&&WireFocus.Slots(arc)==Focus::AssembliesPerField&&
+        const auto kind=(Portable()||worm)?Geometry.Classification(arc):f.Kind;
+        const char* type=kind==FacetKind::Field?"Field":kind==FacetKind::Scribe?"Scribe":
+                         kind==FacetKind::Worm?"Worm":"Mowsie";
+        if(!Portable() && !worm && f.Flag==Mode::Retained&&WireFocus.Slots(arc)==Focus::AssembliesPerField&&
            (f.Remembered.empty()||f.Kind==FacetKind::Scribe))continue;
         out<<state<<' '<<type<<' '<<Core::Hex(arc)<<' '<<WireFocus.Slots(arc)<<'\n';
     }
@@ -84,6 +92,7 @@ bool Attune::KillWorm(const Core::Key& arc){
     return true;
 }
 bool Attune::SaveGeometry() const {
+    if(Portable())return Recite();
     return DexFile.empty() || (Recite() && Geometry.SaveMemory(DexFile.parent_path()/"Prism"));
 }
 void Attune::ParseProfile(std::string_view profile){
@@ -92,6 +101,13 @@ void Attune::ParseProfile(std::string_view profile){
     while(std::getline(in,line)){
         if(line.empty()||line[0]=='#')continue;
         if(line[0]=='['){section=line;continue;}
+        if(Portable() && (section=="[Stasis]" || section=="[Glyph]")){
+            const auto id=FromHex(line);
+            if(!id || id->size()!=GlyphID.size() || GlyphID!=Core::Key{})
+                throw std::runtime_error("Invalid Invoke pairing identifier");
+            GlyphID=Prism::Prefix(*id);continue;
+        }
+        if(Portable() && section=="[Compute]"){ComputeRows+=line+'\n';continue;}
         if(section=="[Photons]"){PhotonRows+=line+'\n';continue;}
         if(section=="[Scribes]"&&(line.starts_with("Scribe:")||line.starts_with("Bootstrap:"))){
             const auto port=line.rfind(':'),host=line.rfind(':',port-1);
@@ -128,6 +144,7 @@ void Attune::ParseProfile(std::string_view profile){
                             type=="Worm"?FacetKind::Worm:FacetKind::Mowsie;
             const auto bytes=FromHex(hex);if(!bytes||bytes->size()!=32)continue;
             const auto arc=Prism::Prefix(*bytes);
+            if(kind==FacetKind::Worm && !Geometry.HasWorm(arc) && mode!=Mode::Blocked)continue;
             Geometry.SetInterest(arc,mode);
             if(Geometry.Contains(arc)){
                 Geometry.Facets.at(arc).Kind=kind;
@@ -137,6 +154,17 @@ void Attune::ParseProfile(std::string_view profile){
     }
 }
 void Attune::Conjure(const std::filesystem::path& seed){
+    if(Portable()){
+        if(!Custody.Restoring)throw std::logic_error("Invoke already conjured");
+        if(Custody.Preferences().empty() && !seed.empty()){
+            std::ifstream in(seed);
+            ParseProfile(std::string(std::istreambuf_iterator<char>(in),{}));
+        }
+        const auto fields=RestoreGlyph();
+        Custody.Restoring=false;
+        FinishRestoration(fields);
+        return;
+    }
     if(DexFile.empty()){RefreshHeartbeat(false);Bootstrap(seed);return;}
     const auto home=DexFile.parent_path();
     Custody.Attach(Geometry,home/"Invoke");
@@ -145,19 +173,25 @@ void Attune::Conjure(const std::filesystem::path& seed){
         ParseProfile(std::string(std::istreambuf_iterator<char>(in),{}));
     }else ParseProfile(Custody.Preferences());
     Geometry.LoadMemory(home/"Prism");
+    ServiceInterests();
+    const auto restored=Geometry.RestoreFieldStates(FieldPath);
+    FinishRestoration(restored.Fields);
+    for(const auto& reason:restored.Rejected)std::cerr<<"Invoke skipped Singularity: "<<reason<<'\n';
+}
+void Attune::FinishRestoration(const std::vector<Core::Hash>& fields){
     if(const auto arc=Custody.PublicArc()){
         Geometry.SetName(*arc,Custody.Name(*arc));
         if(!Geometry.Blocked(*arc))Geometry.SetInterest(*arc,Mode::Retained);
     }
 
-    ExpireMemory();
-    const auto restored=Geometry.RestoreFieldStates(FieldPath);
-    for(const auto& arc:restored.Fields){RememberField(arc,false);}
+    for(const auto& arc:fields){
+        RememberField(arc,false);
+        if(Geometry.ContinuumPending(arc) && !Geometry.Blocked(arc))Geometry.RequestReplacement(arc,false);
+    }
     std::set<Core::Key> orphaned;
     for(const auto& tail:Geometry.Tails())if(!Geometry.Contains(tail.Arc))orphaned.insert(tail.Arc);
     for(const auto& arc:orphaned)Geometry.ForgetTails(arc);
     if(!Recite())throw std::runtime_error("cannot recite Invoke");
-    for(const auto& reason:restored.Rejected)std::cerr<<"Invoke skipped Singularity: "<<reason<<'\n';
     RefreshHeartbeat(false);
     Bootstrap();
 }
@@ -179,13 +213,30 @@ void Attune::SaveSingularity(const Core::Hash& field){
     if(Geometry.ShouldRetain(field) && !Geometry.Blocked(field) && Geometry.State(field)!=Mode::Retained){
         Geometry.SetInterest(field,Mode::Retained);SaveGeometry();
     }
+    if(Portable()){
+        Custody.Dirty();
+        if(!Recite())throw std::runtime_error("Cannot save Field interest");
+        if(!Custody.Indexed)SaveGlyph();
+        return;
+    }
     if(!FieldPath.empty()){
         if(Geometry.ShouldRetain(field))Geometry.SaveFieldState(FieldPath,field);
         else std::filesystem::remove(FieldPath/(Core::Hex(field)+".singularity"));
     }
 }
+void Attune::Checkpoint(){
+    if(!Custody.Indexed)return;
+    if(!Recite())throw std::runtime_error("Cannot checkpoint Invoke");
+    if(Custody.ContentsChanged)SaveGlyph();
+}
 void Attune::Flush(){
-    ServiceInterests();Geometry.Persist();
+    ServiceInterests();
+    if(Custody.Indexed){Checkpoint();return;}
+    Geometry.Persist();
+    if(Portable()){
+        if(!Recite())throw std::runtime_error("Cannot save Invoke");
+        SaveGlyph();return;
+    }
     for(const auto& field:Geometry.FieldArcs())SaveSingularity(field);
     if(!SaveGeometry())throw std::runtime_error("cannot save Prism");
 }

@@ -114,9 +114,9 @@ void Amber::AcceptQuark(Singularity& state,const Quark& q){
     if(root ? q.Cusp<cusp : q.Cusp!=cusp)throw Fault(ErrorKind::Continuum,"invalid forward Cusp");
     const auto remaining=it->second.Salt-q.Salt;
     const auto finalSalt=q.Sender==q.Recipient?it->second.Salt:remaining;
-    if(q.Flux>finalSalt)throw Fault(ErrorKind::InsufficientSalt,"signed Flux exceeds realized Salt");
-    if(previous && q.Flux<std::min<std::uint64_t>(previous->Flux,state.Balance(q.Sender))-std::min<std::uint64_t>(std::min<std::uint64_t>(previous->Flux,state.Balance(q.Sender)),q.Salt))
-        throw Fault(ErrorKind::Continuum,"Flux reduction exceeds expenditure");
+    if(q.Base>finalSalt)throw Fault(ErrorKind::InsufficientSalt,"signed Base exceeds realized Salt");
+    if(previous && q.Base<std::min<std::uint64_t>(previous->Base,state.Balance(q.Sender))-std::min<std::uint64_t>(std::min<std::uint64_t>(previous->Base,state.Balance(q.Sender)),q.Salt))
+        throw Fault(ErrorKind::Continuum,"Base reduction exceeds expenditure");
     it->second.Salt-=q.Salt;
     it->second.Receipt=q; // exactly one current signed Quark; no grandparent
     if(IsGluon(q))candidate.Invitations.emplace(q.Child,q); // Salt is reserved, not credited

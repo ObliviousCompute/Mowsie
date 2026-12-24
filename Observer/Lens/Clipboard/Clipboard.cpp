@@ -1,4 +1,7 @@
 #include "Observer/Lens/Clipboard/Clipboard.hpp"
+#include "Relic/Inlay/Hex/Hex.hpp"
+#include <sstream>
+#include <locale>
 #include <array>
 #include "Observer/Lens/TerminalOutput.hpp"
 #include <cstdio>
@@ -23,9 +26,9 @@ std::string EncodeBase64(std::string_view bytes) {
     return out;
 }
 struct Commands {const char* copy;const char* paste;};
-constexpr Commands Wayland{"wl-copy 2>/dev/null","timeout -k 0.1s 0.25s wl-paste --no-newline 2>/dev/null"};
-constexpr Commands Xclip{"xclip -selection clipboard 2>/dev/null","timeout -k 0.1s 0.25s xclip -selection clipboard -o 2>/dev/null"};
-constexpr Commands Xsel{"xsel --clipboard --input 2>/dev/null","timeout -k 0.1s 0.25s xsel --clipboard --output 2>/dev/null"};
+constexpr Commands Wayland{"wl-copy 2>/dev/null","wl-paste --no-newline 2>/dev/null"};
+constexpr Commands Xclip{"xclip -selection clipboard 2>/dev/null","xclip -selection clipboard -o 2>/dev/null"};
+constexpr Commands Xsel{"xsel --clipboard --input 2>/dev/null","xsel --clipboard --output 2>/dev/null"};
 std::array<Commands,3> Available() {
     if(const auto* wayland=std::getenv("WAYLAND_DISPLAY");wayland&&*wayland)
         return {Wayland,Xclip,Xsel};
@@ -61,6 +64,12 @@ std::optional<std::string> Read(const char* command){
     while(!result.empty()&&(result.back()=='\n'||result.back()=='\r'))result.pop_back();
     return result;
 }
+std::optional<std::string> ReadSelection(const Commands& commands){
+    std::ostringstream run;
+    run.imbue(std::locale::classic());
+    run<<"timeout -k "<<Relic::Hex::FluxSeconds<6><<"s "<<Relic::Hex::FluxSeconds<5><<"s "<<commands.paste;
+    return Read(run.str().c_str());
+}
 bool Write(const char* command,std::string_view data){
     // A missing clipboard utility may close its input pipe early. Never let
     // SIGPIPE kill Mowsie while writing a recovery phrase to the clipboard.
@@ -80,7 +89,7 @@ bool Copy(std::string_view text){
     if(!helper.empty() && Write((helper+" copy 2>/dev/null").c_str(),text))return true;
     for(const auto& commands:Available()){
         if(Write(commands.copy,text)){
-            const auto readback=Read(commands.paste);
+            const auto readback=ReadSelection(commands);
             if(readback&&*readback==text)return true;
         }
     }
@@ -98,7 +107,7 @@ std::optional<std::string> Paste(){
     if(!Desktop())return {};
     const auto helper=Companion();
     if(!helper.empty())if(auto value=Read((helper+" paste 2>/dev/null").c_str()))return value;
-    for(const auto& commands:Available())if(auto value=Read(commands.paste))return value;
+    for(const auto& commands:Available())if(auto value=ReadSelection(commands))return value;
     return std::nullopt;
 }
 }

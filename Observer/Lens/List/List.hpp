@@ -1,14 +1,15 @@
 #pragma once
 
 // Shared roster geometry, border clipping, and color policy.
-// Peers differs only in its marker and the ability to focus disabled rows.
+// Merit reveals status in the same column normally used for focus.
 namespace Mowsie {
 struct List {
     static constexpr int NameColumn=6;
     struct Row {
         std::string Name;
         int Group=0;
-        bool Disabled=false,Core=false,Peer=false,Selected=false,Transient=false,Unresolved=false,Own=false,Bold=false,Active=false;
+        bool Disabled=false,Merit=false,Selected=false,Transient=false,Own=false,Active=false;
+        int ScribeHue=-1; // set only for Scribe names in Prism
     };
     struct Section { std::string_view Title; bool Nested=false; int Boundary=0,Action=0; bool Active=false; };
     struct Layout {
@@ -82,16 +83,25 @@ struct List {
         const auto drawRow=[&](std::size_t i,int y){
             const auto& row=rows[i];
             canvas.Target(3,y,22,y,selectionBase+static_cast<int>(i),true);
-            if(row.Peer){
-                canvas.PutBold(y,NameColumn-2,row.Transient?"·":row.Disabled?"x":"✓",
-                    row.Own?Palette::SecondaryInactive:row.Selected?Palette::Focus:
-                    row.Disabled||row.Unresolved?Palette::SecondaryInactive:Palette::Secondary);
-            }
-            if(row.Active&&!row.Peer)canvas.PutBold(y,NameColumn-2,"→",Palette::Secondary);
+            const bool pinned=!row.Disabled&&(row.Own||!row.Transient);
+            // One marker per row. Merit reveals the state underneath the dot.
+            if(row.Merit&&(row.Disabled||pinned)){
+                canvas.PutBold(y,NameColumn-2,row.Disabled?"x":"✓",
+                    row.Selected?Palette::Focus:row.Disabled||row.Own?Palette::SecondaryInactive:Palette::Secondary);
+            }else if(!row.Merit&&row.Active){
+                canvas.PutBold(y,NameColumn-2,"→",row.Selected?Palette::Focus:row.Disabled?Palette::SecondaryInactive:Palette::Secondary);
+            }else canvas.PutFocusDot(y,NameColumn-2,row.Selected);
+
             const auto name=NameCells(row.Name);
-            const int hue=row.Selected?Palette::Focus:row.Active?Palette::Primary:row.Own?Palette::SecondaryInactive:
-                row.Disabled||row.Unresolved?Palette::SecondaryInactive:Palette::Secondary;
-            if(row.Bold||(row.Peer&&!row.Transient&&!row.Disabled))canvas.PutBold(y,NameColumn,name,hue);
+            if(row.ScribeHue>=0){
+                using Mark=Canvas::ScribeMark;
+                const auto mark=row.Disabled?Mark::Blocked:pinned?Mark::Pinned:Mark::Unpinned;
+                canvas.PutScribe(y,NameColumn,name,row.ScribeHue,mark,row.Selected);
+                return;
+            }
+            const int hue=row.Selected?Palette::Focus:row.Disabled?Palette::SecondaryInactive:
+                row.Active&&!row.Own?Palette::Primary:Palette::Secondary;
+            if(pinned)canvas.PutBold(y,NameColumn,name,hue);
             else canvas.PutSlot(y,NameColumn,name,hue);
         };
         const auto drawBox=[&](int a,int b,int ink){

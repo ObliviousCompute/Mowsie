@@ -13,7 +13,6 @@
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
-#include <chrono>
 #include <iterator>
 #include <tuple>
 #include <array>
@@ -177,12 +176,15 @@ bool Prism::Sweep(Time now){
         Expire(facet.List,now);
         std::erase_if(facet.Heartbeats,[&](const auto& e){return now>=e.second.Line || !Origins.contains(e.first);});
         if(facet.Flag==Mode::Blocked && now>=facet.Line){
-            facet.List.clear();facet.Heartbeats.clear();facet.Type=Data{};
-            const auto arc=it->first;
-            if(std::erase_if(Custody.Scales,[&](const auto& entry){return entry.first==arc;})){ForgetTails(arc);privateChanged=true;}
+            // Discard leases and relay material, not our own frozen Worm.
+            // ExpireWorms still owns the original Scale deadline.
+            facet.List.clear();facet.Heartbeats.clear();
+            Data kept;
+            if(HasWorm(it->first))kept.WormHead=std::move(facet.Type.WormHead);
+            facet.Type=std::move(kept);
         }
         if(facet.Flag==Mode::Transient && now>=facet.Line && !facet.Remembered.empty()){
-            facet.Remembered.clear();DirectoryChanged=true;
+            facet.Remembered.clear();MarkDirectory(now);
         }
         if(facet.Flag==Mode::Transient && !facet.Type.WormHead && !HasWorm(it->first) && facet.Type.Scales.empty() && now>=facet.Line){ForgetTails(it->first);it=Facets.erase(it);}else ++it;
     }
@@ -257,6 +259,7 @@ std::size_t Prism::ScaleCount() const {
     std::size_t count=0;for(const auto& [arc,facet]:Facets)count+=facet.Type.Scales.size();return count;
 }
 std::vector<Relic::Scale> Prism::Invites(const Core::Key& worm,bool pendingOnly) const {
+    if(Blocked(worm))return {};
     std::vector<Relic::Scale> result;const auto now=Clock::now();
     for(const auto& [arc,facet]:Facets)if(facet.Flag!=Mode::Blocked)for(const auto& [hash,scale]:facet.Type.Scales)
         if(scale.Packet.WormArc==worm && now<scale.Line && (!pendingOnly || scale.Pending))
@@ -305,11 +308,11 @@ void Prism::HealCache(Time now){
 }
 void Prism::StoreHead(const Worm& state,Source source){
     const auto& arc=state.Address;
-    if(Blocked(arc) || !state.Live())return;
+    if((Blocked(arc) && source!=Source::Restore) || !state.Live())return;
     const auto now=Clock::now();
-    const bool local=source==Source::Local;
+    const bool local=source!=Source::Remote;
     if(!local)HealCache(now);
-    const auto* cached=FindWorm(arc,now);
+    const auto* cached=LocalHead(arc,now);
     if(cached && !local && state.Birth!=cached->Birth)return;
     if(cached && *cached==state)return;
     const bool personal=HasWorm(arc);
@@ -329,9 +332,18 @@ void Prism::StoreHead(const Worm& state,Source source){
     facet->Line=now+FacetLifetime;
     Resolve(arc,now);PruneScales(now);
 }
+void Prism::RestoreHead(const Worm& state){
+    if(auto* scale=Custody.FindScale(state.Address);scale && state.Live()){
+        scale->Open(state);
+        StoreHead(state,Source::Restore);
+    }
+}
 const Worm* Prism::FindWorm(const Core::Key& arc,Time now) const {
+    return Blocked(arc)?nullptr:LocalHead(arc,now);
+}
+const Worm* Prism::LocalHead(const Core::Key& arc,Time now) const {
     const auto it=Facets.find(arc);
-    if(it==Facets.end() || it->second.Flag==Mode::Blocked)return nullptr;
+    if(it==Facets.end())return nullptr;
     const auto& head=it->second.Type.WormHead;
     return head && Alive(*head,now) ? &head->Packet : nullptr;
 }
@@ -422,17 +434,21 @@ bool Prism::ReceiveHeartbeat(const Heartbeat& beat,const Origin& from,Time now){
     std::erase_if(facet->Heartbeats,[&](const auto& e){return now>=e.second.Line || !Origins.contains(e.first);});
     if(!facet->Heartbeats.contains(from) && facet->Heartbeats.size()>=OriginLimit)return false;
     facet->Heartbeats[from]={beat.Utilization,now+Reachability};
-    if(facet->Text.empty() || facet->Kind==FacetKind::Field ||
-       (facet->Text=="Nameless" && beat.Name!=facet->Text)){
-        facet->Text=beat.Name;DirectoryChanged=true;
+    // A Scribe advertises a display name, not proof of identity. Match the Arc
+    // and an already remembered Origin before changing an established label.
+    const bool knownScribe=beat.Utilization && facet->Kind==FacetKind::Scribe &&
+                           facet->Remembered.contains(from);
+    if(facet->Text!=beat.Name && (knownScribe || facet->Text.empty() ||
+       facet->Kind==FacetKind::Field || facet->Text=="Nameless")){
+        facet->Text=beat.Name;MarkDirectory(now);
     }
     const auto old=facet->Kind;
     if(beat.Utilization){
-        if(facet->Remembered.size()<OriginLimit && facet->Remembered.insert(from).second)DirectoryChanged=true;
+        if(facet->Remembered.size()<OriginLimit && facet->Remembered.insert(from).second)MarkDirectory(now);
         facet->Kind=FacetKind::Scribe;
     }else if(!std::ranges::any_of(facet->Heartbeats,[](const auto& h){return h.second.Utilization.has_value();}))
         facet->Kind=FacetKind::Mowsie;
-    if(old!=facet->Kind && (facet->Flag!=Mode::Transient||!facet->Remembered.empty()))DirectoryChanged=true;
+    if(old!=facet->Kind && (facet->Flag!=Mode::Transient||!facet->Remembered.empty()))MarkDirectory(now);
     Etch(beat.Arc,from,now);Resolve(beat.Arc,now);
     if(beat.Utilization)for(auto& [arc,value]:Facets)if(value.List.contains(from) && value.Type.WormHead && value.Flag!=Mode::Blocked && value.Type.WormHead->Packet.Live())Etch(arc,from,now);
     return fresh;
@@ -476,6 +492,10 @@ std::optional<Origin> Prism::ScribeEndpoint(const Core::Key& key) const {
     const auto it=Facets.find(key);if(it==Facets.end() || it->second.Flag==Mode::Blocked)return {};
     const auto now=Clock::now();
     for(const auto& [origin,beat]:it->second.Heartbeats)if(beat.Utilization && now<beat.Line && Live(origin,now))return origin;
+    // A pinned last-known coordinate is a contact target, not proof of liveness.
+    // Resolved(), Blink and ScribeAt() still require a live observation.
+    if(Custody.Portable && Selected(key) && !it->second.Remembered.empty())
+        return *it->second.Remembered.begin();
     return {};
 }
 std::vector<Origin> Prism::Morph(Projection scope) const {
@@ -533,13 +553,6 @@ Worm Worm::DecodeStructure(std::span<const Byte> bytes) {
 Worm Worm::Decode(std::span<const Byte> bytes) {
     auto result=DecodeStructure(bytes);result.Verify();return result;
 }
-bool Worm::InEpoch(std::chrono::system_clock::time_point now) const {
-    if(now<Core::TickEpoch)return false;
-    const auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(now-Core::TickEpoch).count();
-    const auto epoch=elapsed/Relic::Hex::EpochSeconds;
-    return epoch>=Birth && epoch<=static_cast<std::uint32_t>(Birth)+1 && elapsed<=UINT32_MAX;
-}
-bool Worm::Live(std::chrono::system_clock::time_point now) const {return Age!=ExpiredAge && InEpoch(now);}
 namespace {
 void Check(const WormMessage& message){
     if(static_cast<unsigned>(message.Kind)>4)throw Fault(ErrorKind::Invalid,"unknown Worm message kind");
@@ -637,10 +650,11 @@ void Prism::Store(const Core::Key& arc,Covet::Scale scale,bool restoring){
     if(facet.Text.empty())SetName(arc,scale.Name());
     if(auto& head=facet.Type.WormHead;head)try{scale.OpenVerified(head->Packet);}catch(const Core::Fault&){head.reset();}
     Custody.Scales.emplace_back(arc,std::move(scale));
-    if(!restoring && !Blocked(arc))SetInterest(arc,Mode::Retained);
+    if((!restoring || Custody.Portable) && !Blocked(arc))SetInterest(arc,Mode::Retained);
 }
 void Prism::ClearWormFacet(const Core::Key& arc){
     if(!Blocked(arc))Facets.erase(arc);
+    else Facets.at(arc).Type.WormHead.reset();
     for(auto& [key,facet]:Facets)std::erase_if(facet.Type.Scales,[&](const auto& item){return item.second.Packet.WormArc==arc;});
     std::erase_if(History,[&](const Tail& t){return t.Arc==arc;});
 }
@@ -650,7 +664,7 @@ bool Prism::KillWorm(const Core::Key& arc){
     Persist();
     return true;
 }
-std::vector<Core::Key> Prism::ExpireWorms(std::chrono::system_clock::time_point now){
+std::vector<Core::Key> Prism::ExpireWorms(Hex::Wall::time_point now){
     std::vector<Core::Key> dead;
     std::erase_if(Custody.Scales,[&](const auto& entry){if(entry.second.Live(now))return false;dead.push_back(entry.first);return true;});
     for(const auto& arc:dead)ClearWormFacet(arc);
@@ -703,8 +717,8 @@ static bool Fill(const Core::Singularity& state,std::span<const Core::Key> ours,
     return changed;
 }
 std::vector<Prism::Tail> Prism::CurrentTails(const Core::Key& arc,std::span<const Core::Key> ours) const {
+    // Read-only local presentation; a block is not a history deletion.
     std::vector<Tail> result;
-    if(Blocked(arc))return result;
     if(const auto field=Core.Fields().find(arc);field!=Core.Fields().end()){
         // History is bounded and local. Include current evidence from before
         // retention began (or with retention disabled), without duplicating it.
@@ -715,7 +729,7 @@ std::vector<Prism::Tail> Prism::CurrentTails(const Core::Key& arc,std::span<cons
         // retained Tail at the bottom without reordering either group.
         if(retained && result.size()>retained)
             std::rotate(result.begin(),result.begin()+static_cast<std::ptrdiff_t>(retained),result.end());
-    }else if(const auto* scale=ScaleFor(arc);scale)if(const auto* head=FindWorm(arc))
+    }else if(const auto* scale=ScaleFor(arc);scale)if(const auto* head=LocalHead(arc))
         for(auto& message:scale->Inspect(*head))result.push_back({arc,std::move(message)});
     return result;
 }
@@ -737,14 +751,16 @@ bool Prism::RememberMessage(const Core::Key& arc,const WormMessage& message){
     AppendTail(History,{arc,message},TailCapacity);
     return true;
 }
+Core::Bytes Prism::EncodeTail(const Tail& tail){
+    Core::Bytes bytes;Core::Append(bytes,tail.Arc);
+    if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence)){bytes.push_back(0);Core::Append(bytes,q->Wire());}
+    else if(const auto* msg=std::get_if<WormMessage>(&tail.Evidence)){bytes.push_back(1);EncodeOne(bytes,*msg);}
+    else {bytes.push_back(2);Core::Append(bytes,std::get<Core::CompactAntiMatter>(tail.Evidence).ProofBytes());}
+    return bytes;
+}
 Core::Bytes Prism::EncodeTails() const {
     Core::Bytes bytes;Core::AppendU16(bytes,static_cast<std::uint16_t>(History.size()));
-    for(const auto& tail:History){
-        Core::Append(bytes,tail.Arc);
-        if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence)){bytes.push_back(0);Core::Append(bytes,q->Wire());}
-        else if(const auto* msg=std::get_if<WormMessage>(&tail.Evidence)){bytes.push_back(1);EncodeOne(bytes,*msg);}
-        else {bytes.push_back(2);Core::Append(bytes,std::get<Core::CompactAntiMatter>(tail.Evidence).ProofBytes());}
-    }
+    for(const auto& tail:History)Core::Append(bytes,EncodeTail(tail));
     return bytes;
 }
 void Prism::DecodeTails(std::span<const Core::Byte> bytes){
@@ -847,7 +863,7 @@ bool Prism::SaveMemory(const std::filesystem::path& file) const {
 void Prism::LoadMemory(const std::filesystem::path& file){
     std::ifstream in(file);std::string value;
     while(in>>value)try{
-        if(const auto bytes=FromHex(value);bytes && bytes->size()==Worm::Size)StoreHead(Worm::Decode(*bytes));
+        if(const auto bytes=FromHex(value);bytes && bytes->size()==Worm::Size)RestoreHead(Worm::Decode(*bytes));
     }catch(const std::exception& error){std::cerr<<"Prism skipped invalid material: "<<error.what()<<'\n';}
 }
 
@@ -861,8 +877,14 @@ Prism::FieldView Prism::Describe(const Core::Hash& field) const {
     return {state.FieldDefinition.FieldName,state.FieldDefinition.CurrencyName,state.FieldDefinition.Mass,held,state.Strings.size()};
 }
 std::uint64_t Prism::Balance(const Core::Hash& field,const Core::Key& owner) const {return Core.Fields().at(field).Current.Balance(owner);}
+bool Prism::ContinuumPending(const Core::Hash& field)const{
+    if(!Custody.Incremental())return false;
+    const auto owner=Custody.PublicArc();if(!owner)return false;
+    const auto it=Core.Fields().find(field);
+    return !Custody.Ready(field,*owner,it==Core.Fields().end()?nullptr:it->second.Current.Latest(*owner));
+}
 bool Prism::ShouldRetain(const Core::Hash& field) const {
-    if(State(field)==Mode::Retained)return true;
+    if(Pinned(field))return true; // Includes blocked Fields: keep the local snapshot.
     const auto it=Core.Fields().find(field);if(it==Core.Fields().end())return false;
     const auto& state=it->second.Current;
     const auto keys=Custody.IdentityKeys();
@@ -909,11 +931,17 @@ void Prism::RequestReplacement(Core::Hash field,bool purge,std::optional<Core::K
     if(purge && owner){
         if(!Custody.CanSign(field,*owner))throw Core::Fault(Core::ErrorKind::SignatureInvalid,"Purge needs a bound identity");
         const auto* prior=Core.Fields().contains(field)?Core.Fields().at(field).Current.Latest(*owner):nullptr;
-        const unsigned cusp=prior?prior->Cusp:0;
+        unsigned cusp=prior?prior->Cusp:0;
+        if(const auto* saved=Custody.Last(field,*owner))cusp=std::max<unsigned>(cusp,saved->Cusp);
         if((cusp/10+1)*10>UINT16_MAX)throw Core::Fault(Core::ErrorKind::Overflow,"Cusp exhausted");
         facet->Type.Purge=std::pair{*owner,cusp};
     }
-    Core.RequestReplacement(field,purge,Custody.Signers(field));
+    // Do not protect a stale Glyph against its own newer Invoke. Apply checks
+    // the signed transition first; all other economic constraints stay in Core.
+    auto protect=Custody.Signers(field);
+    if(!purge && ContinuumPending(field))
+        if(const auto ownerKey=Custody.PublicArc())std::erase(protect,*ownerKey);
+    Core.RequestReplacement(field,purge,std::move(protect));
 }
 Core::Outcome Prism::Apply(Core::Phase evidence,bool projected){
     const auto& packet=evidence.Evidence();
@@ -927,6 +955,25 @@ Core::Outcome Prism::Apply(Core::Phase evidence,bool projected){
         previous=prior->second.Fingerprint;
         if(TailCapacity && !ours.empty())for(const auto& [sender,cell]:prior->second.Current.Strings)
             if(cell.Receipt && Concerns(*cell.Receipt,ours))receipts.push_back(cell.Receipt->Child);
+    }
+    // A saved Child is a check on our own String only. Other balances and
+    // other participants' Strings may advance without changing that Child.
+    if(Custody.Incremental())if(const auto* remote=std::get_if<Core::Singularity>(&packet.Content)){
+        const auto facet=Facets.find(field);
+        const bool purge=facet!=Facets.end() && facet->second.Type.Purge && Core.AwaitingReplacement(field);
+        if(const auto signer=Custody.PublicArc();signer && Custody.Last(field,*signer)){
+            const auto* q=remote->Latest(*signer);
+            if(!purge && !Custody.Ready(field,*signer,q) && !remote->Frozen(*signer)){
+                // Never suppress a verified conflict proof produced by Phase.
+                const bool conflict=std::ranges::any_of(evidence.Outward(),[&](const auto& p){
+                    const auto* proof=std::get_if<Core::CompactAntiMatter>(&p.Content);
+                    return proof && proof->Sender==*signer;
+                });
+                if(!conflict)throw Core::Fault(Core::ErrorKind::Continuum,"Singularity does not match Invoke Continuum");
+            }
+            if(purge && !q && !remote->Frozen(*signer))
+                throw Core::Fault(Core::ErrorKind::Continuum,"Purge needs a signed String");
+        }
     }
     // Retain the highest realized pre-acquisition Cusp. Never sign on an unadmitted snapshot.
     if(auto it=Facets.find(field);it!=Facets.end() && it->second.Type.Purge && Core.AwaitingReplacement(field)){
@@ -969,6 +1016,19 @@ void Prism::SaveFieldState(const std::filesystem::path& folder,const Core::Hash&
     const auto bytes=Core::SnapshotWire(it->second.Current,it->second.Fingerprint);
     Verse(folder/(Core::Hex(field)+".singularity"),bytes);
 }
+Core::Hash Prism::AdmitSavedField(std::span<const Core::Byte> bytes,std::string_view expected){
+    if(bytes.empty() || bytes.size()>Core::MaxSnapshotBytes)throw std::runtime_error("Invalid Field size");
+    const auto packet=Core::Packet::Decode(bytes);
+    const auto* state=std::get_if<Core::Singularity>(&packet.Content);
+    if(!state||Core::Hex(packet.FieldAddress())!=expected)
+        throw std::runtime_error("Field address and local Field state name disagree");
+    if(Core.Fields().contains(packet.FieldAddress()))
+        throw std::runtime_error("Field already present; refusing Field state replacement");
+    const auto outcome=Core.Observe(packet);
+    if(outcome.Result!=Core::Notice::StartingPoint)
+        throw std::runtime_error("local Field state was not independently admitted");
+    return packet.FieldAddress();
+}
 FieldStates Prism::RestoreFieldStates(const std::filesystem::path& folder) {
     FieldStates report;
     if(folder.empty())return report;
@@ -988,16 +1048,7 @@ FieldStates Prism::RestoreFieldStates(const std::filesystem::path& folder) {
             in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
             if(!in || in.peek()!=std::char_traits<char>::eof())
                 throw std::runtime_error("incomplete or extended Field state");
-            const auto packet=Core::Packet::Decode(bytes);
-            const auto* state=std::get_if<Core::Singularity>(&packet.Content);
-            if(!state||Core::Hex(packet.FieldAddress())!=entry.path().stem().string())
-                throw std::runtime_error("Field address and local Field state name disagree");
-            if(Core.Fields().contains(packet.FieldAddress()))
-                throw std::runtime_error("Field already present; refusing Field state replacement");
-            const auto outcome=Core.Observe(packet);
-            if(outcome.Result!=Core::Notice::StartingPoint)
-                throw std::runtime_error("local Field state was not independently admitted");
-            report.Fields.push_back(packet.FieldAddress());
+            report.Fields.push_back(AdmitSavedField(bytes,entry.path().stem().string()));
         }catch(const std::exception& failure){
             report.Rejected.push_back(entry.path().filename().string()+": "+failure.what());
         }

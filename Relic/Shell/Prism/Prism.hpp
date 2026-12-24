@@ -50,7 +50,6 @@ struct Worm {
     std::uint16_t Birth=0, Age=0;
     static constexpr std::uint16_t ExpiredAge=UINT16_MAX;
     bool operator==(const Worm&) const = default;
-    bool InEpoch(std::chrono::system_clock::time_point now=std::chrono::system_clock::now()) const;
     std::chrono::seconds Remaining() const {return std::chrono::seconds(ExpiredAge-Age);}
     std::array<Core::Byte,24> Nonce{};
     std::array<Core::Byte,PlainBytes> Cipher{};
@@ -60,7 +59,7 @@ struct Worm {
     void Verify() const;
     static Worm Decode(std::span<const Core::Byte> bytes); // verifies group Ed25519 signature
     static Worm DecodeStructure(std::span<const Core::Byte> bytes); // untrusted; MUST Verify before use
-    bool Live(std::chrono::system_clock::time_point now=std::chrono::system_clock::now()) const;
+    bool Live(Hex::Wall::time_point now=Hex::Wall::now()) const {return Age!=ExpiredAge && Hex::InEpoch(Birth,now);}
 };
 
 
@@ -107,7 +106,7 @@ struct Heartbeat {
     Core::Key Arc{};
     std::string Name;
     std::optional<std::uint8_t> Utilization;
-    bool Valid() const { return Arc != Core::Key{} && (!Utilization || (*Utilization<=100 && Core::ValidPublicName(Name))); }
+    bool Valid() const { return Arc != Core::Key{} && (!Utilization || (*Utilization<=100 && Core::ValidPublicName(Name) && Name.find(':')==Name.npos)); }
     Core::Bytes Wire() const;
     static std::optional<Heartbeat> Decode(std::span<const Core::Byte> bytes);
 };
@@ -116,12 +115,10 @@ enum class FacetKind : std::uint8_t { Unknown, Mowsie, Scribe, Worm, Field };
 
 class Prism {
 public:
-    static constexpr auto Reachability=std::chrono::duration_cast<std::chrono::microseconds>(Relic::Hex::Epoch)/1000;
-    static constexpr auto Discovery=Reachability;
-    static constexpr auto FacetLifetime=Reachability*10;
-    static constexpr auto ScaleLifetime=FacetLifetime;
+    static constexpr auto Reachability=Hex::Flux<3>, Discovery=Reachability;
+    static constexpr auto FacetLifetime=Hex::Flux<2>, ScaleLifetime=FacetLifetime;
     static constexpr std::size_t FacetLimit=4096, DefaultOriginLimit=10;
-    using Clock=std::chrono::steady_clock;
+    using Clock=Hex::Clock;
     using Time=Clock::time_point;
     explicit Prism(Covet& custody):Custody(custody){}
     Prism(const Prism&)=delete;
@@ -183,6 +180,7 @@ public:
     FieldView Describe(const Core::Hash& field) const;
     std::uint64_t Balance(const Core::Hash& field,const Core::Key& owner) const;
     bool ShouldRetain(const Core::Hash& field) const;
+    bool ContinuumPending(const Core::Hash& field) const;
     Core::Packet FieldEvidence(const Core::Hash& field) const;
     Core::Hash PrimeField(Core::Field field);
     const PersonalCell& Personal(Core::Hash field,Core::Key owner);
@@ -210,9 +208,10 @@ public:
     static constexpr std::size_t PrivateWormLimit=64;
     struct Published {Worm Packet;std::vector<WormMessage> Messages;};
     std::vector<Relic::WormRecord> Records() const;
+    auto Worms() const {return std::as_const(Custody.Scales) | std::views::keys;}
     std::size_t WormCount() const noexcept;
     bool HasWorm(const Core::Key& address) const noexcept;
-    std::vector<Core::Key> ExpireWorms(std::chrono::system_clock::time_point now=std::chrono::system_clock::now());
+    std::vector<Core::Key> ExpireWorms(Hex::Wall::time_point now=Hex::Wall::now());
     const Covet::Scale* ScaleFor(const Core::Key& address) const noexcept;
     struct Tail {Core::Key Arc;std::variant<Core::Quark,WormMessage,Core::CompactAntiMatter> Evidence;};
     static constexpr std::size_t TailLimit=100;
@@ -234,7 +233,6 @@ private:
     friend struct Relic::Attune;
     friend class Refract;
     friend class Shard;
-    auto Worms() const {return std::as_const(Custody.Scales) | std::views::keys;}
     bool MergeVerified(const Worm& state);
     friend class Relic::Covet;
     void ClearWormFacet(const Core::Key& arc);
@@ -242,8 +240,10 @@ private:
     bool Known(const Core::Key& arc,const WormMessage& message) const;
     void Assign(const Core::Key& arc,WormMessage& message,std::span<const WormMessage> current={}) const;
     bool RememberMessage(const Core::Key& arc,const WormMessage& message);
+    static Core::Bytes EncodeTail(const Tail& tail);
     Core::Bytes EncodeTails() const;
     void DecodeTails(std::span<const Core::Byte> bytes);
+    Core::Hash AdmitSavedField(std::span<const Core::Byte> bytes,std::string_view expected);
     std::vector<Tail> History;
     std::size_t TailCapacity=TailLimit;
     Relic::Covet& Custody;
@@ -251,7 +251,10 @@ private:
     void Store(const Core::Key& arc,Covet::Scale scale,bool restoring=false);
     std::vector<WormMessage> Rolling(const Core::Key& arc,Covet::Scale& scale);
     std::vector<Core::Key> Match(std::span<const Core::Byte> prefix) const;
-    enum class Source { Remote, Local };
+    // Private view and persistence only. Network callers use FindWorm.
+    const Worm* LocalHead(const Core::Key& arc,Time now=Clock::now()) const;
+    void RestoreHead(const Worm& state);
+    enum class Source { Remote, Local, Restore };
     void StoreHead(const Worm& state,Source source=Source::Remote);
     using Seed=std::map<Origin,Time>; // Absolute local lease deadlines.
     struct ScaleEntry {Relic::Scale Packet;bool Personal;Time Line;bool Pending;};
@@ -276,7 +279,8 @@ private:
         Data Type;
     };
     std::size_t OriginLimit=DefaultOriginLimit, ShardLimit=1;
-    bool DirectoryChanged=false;
+    Time DirectoryDue=Time::max();
+    void MarkDirectory(Time now){if(DirectoryDue==Time::max())DirectoryDue=Custody.Incremental()?now:now+Hex::Flux<5>;}
     const Core::Key* ScribeAt(const Origin& origin, Time now) const;
     Seed Origins;
     bool Fits(const Core::Key& field,std::size_t bytes) const;

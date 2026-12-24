@@ -2,8 +2,8 @@
 #include "Observer/Lens/Shared.hpp"
 #include "Relic/Inlay/Covet/Covet.hpp"
 #include "Relic/Inlay/Attune/Attune.hpp"
-#include "Observer/Lens/TextEditor/TextEditor.hpp"
 #include "Observer/Lens/Window/Window.hpp"
+#include "Observer/Lens/Charms/Charms.hpp"
 #include "Observer/Crumb/Crumb.hpp"
 
 namespace Mowsie {
@@ -29,8 +29,8 @@ struct Interface : Relic::Attune {
     int ColorFocus=0;
     std::string StageName;
     std::size_t NameCursor=0;
-    Clock::time_point LastSample=Clock::time_point::min();
-    int FrameMillis=33;
+    Time LastSample{};
+    int RequestedFPS=0; // Optional external display-rate cap, not a poll interval.
     std::uint64_t LastCpuAll=0,LastCpuIdle=0;
     double CpuLoad=0,CpuTarget=0,ScribeLoad=0,ScribeTarget=0;
     struct Meter {double Rx=0,Tx=0;};
@@ -48,13 +48,8 @@ struct Interface : Relic::Attune {
     struct Bandwidth {std::size_t Rx=0, Tx=0;};
     std::map<Core::Key,Bandwidth> ScribeRates;
     std::map<Core::Key,std::size_t> ScribeRank, RankAccum;
-    Clock::time_point LastRank=Clock::time_point::min();
+    Time NextRank=Time::min();
     Bandwidth OriginRates,TotalRates;
-    // Portal stage: a minimum 24-column roster, three-choice collection
-    // selector and the independent bottom-right text-entry rail. All rosters in
-    // --preview are invented UI samples, never authenticated observer data.
-    // Disk owns exact public routing and discovery bytes, independent of UI
-    // contact labels, permissions, and the current preview activity window.
     // Public catalog entries, independent of recipient permissions and private secrets.
     struct DexRow {
         std::string Name;
@@ -62,6 +57,7 @@ struct Interface : Relic::Attune {
         std::optional<Relic::SharedObject> Object;
         bool Blocked=false;
         std::optional<Core::Key> Key; // Shard/Core preference when no public object is cached
+        bool Transient=false;
     };
     std::vector<DexRow> IdentityRows(bool transient=false) const;
     std::vector<DexRow> DexRows() const;
@@ -72,6 +68,7 @@ struct Interface : Relic::Attune {
     std::optional<Core::Key> PortalPreviewKey;
     std::optional<DexRow> PreviewCatalogRow() const;
     std::vector<Relic::Prism::Tail> ManagedTailRows() const;
+    std::optional<Core::Key> TailAuthor(const Relic::Prism::Tail& tail) const;
     bool CatalogRoster() const;
     bool CatalogPreview() const;
     std::vector<DexRow> RosterRows() const;
@@ -82,6 +79,13 @@ struct Interface : Relic::Attune {
     void AlignPortal();
     void RenewPortalContext();
     bool PortalTitlePreview() const;
+    bool CanCompose() const;
+    void FocusComposer(int id);
+    CharmGrid Picker;
+    bool CanCharm() const;
+    void CharmHit(int hit,int x=0,int y=0);
+    void InsertMessageGlyph(std::string_view glyph);
+    void DrawCharms(Canvas& c,int left,int top,int right,int bottom);
     void ActivateCatalogRow(bool composer=true);
     void CommitPortalArc(const Core::Key& key,bool composer,bool center=false);
     bool SpawnAction() const;
@@ -94,9 +98,6 @@ struct Interface : Relic::Attune {
     // Independent last-visited row in the two Wormhole pickers. Reset when a
     // different Wormhole is opened; a return from Feed/Grow keeps the position.
     int CurrentTerminalHeight=24;
-    // Portal .29: collection, context and Home are separate navigation anchors.
-    // All sample activity below exists only in --preview. It is never presented
-    // as admitted economic evidence or as a transmitted transfer.
     int PortalCollection=0; // 0 Peer List, 1 Worms, 2 Singularities
     bool PortalTyping=false;
     bool MeritMode=false;
@@ -107,8 +108,6 @@ struct Interface : Relic::Attune {
     // Spawn opens an unsent Worm name in the composer.
     bool PortalWormNaming=false,PortalWormPicking=false;
     std::string PortalWormTitle;
-    bool WormNameError=false;
-    Clock::time_point WormNameErrorUntil=Clock::time_point::min();
     using WormRecord=Relic::WormRecord;
     // The Relic owns PrivateScale secrets, roster and decrypted rolling history.
     // Observer only retains navigation and transient presentation state.
@@ -123,6 +122,7 @@ struct Interface : Relic::Attune {
     std::size_t PortalMemoCursor=0,PortalAmountCursor=0;
     bool PortalRecipientError=false,PortalAmountError=false;
     std::string PortalText; // Raw lossless clipboard text / ordinary Wormhole input.
+    std::size_t PortalMouseStart=std::string_view::npos; // visible byte origin after a text click
     std::size_t PortalTextCursor=0; // Insertion point, as in the economic Message field.
     // Secret window is a self-contained layout workbench. These local entries
     // cannot be interpreted as authenticated remote messages or sent Invites.
@@ -189,7 +189,6 @@ struct Interface : Relic::Attune {
     static std::optional<std::uint32_t> ParsePortalMass(std::string_view digits);
     // Find the rendered cell for a numeric digit. Formatting commas are never
     // represented in the editable cursor, so movement naturally skips them.
-    static int GroupedDigitCell(std::string_view grouped,std::size_t digit);
     static std::string PortalGroupedMass(std::string_view digits);
     bool PortalEconomicComposer() const;
     bool PortalTrySubmit();
@@ -205,7 +204,7 @@ struct Interface : Relic::Attune {
     // Per-brick focus: 0 outer frame, 1..9 inner admissibility cursor.
     int FieldFocus=0,FieldScroll=0,FieldControl=0;
     bool TraceOpen=false,TraceEditing=false;
-    Toolbox::NumberEditor TraceNumber;
+    NumberEditor TraceNumber;
     void TraceEnter();
     void RenderTrace(Canvas& c);
     void NavigateTraceVertical(bool down);
@@ -219,11 +218,9 @@ struct Interface : Relic::Attune {
     void MatrixFreeze();
     void MatrixLeave();
     void CopyMatrixLine();
-    Clock::time_point LastTraceReport=Clock::time_point::min();
-    Clock::time_point LastChunkReport=Clock::time_point::min();
+    Time NextTraceReport=Time::min(),NextChunkReport=Time::min();
     std::size_t LimitedChunks=0;
     void MatrixAppend(std::string entry);
-    void AttachMatrixMonitor();
     void CopyMatrixLog();
     int CachedFieldColumns=2,CachedFieldCapacity=4;
     bool FieldCreating=false;
@@ -234,8 +231,12 @@ struct Interface : Relic::Attune {
     std::array<std::string,3> FieldDraft{};
     std::array<std::size_t,3> FieldCursor{};
     std::array<bool,3> FieldInvalid{};
-    struct CreatedField {Core::Hash Address{};};
-    std::vector<CreatedField> KnownFields; // genuine locally observed Fields; session-local pending persistence
+    struct CreatedField {
+        Core::Hash Address{};
+        Clock::time_point VerdictUntil{};
+        int Verdict=Palette::Secondary;
+    };
+    std::vector<CreatedField> KnownFields; // admitted Fields and saved Continuums awaiting Sync
     void RefreshFieldRows();
     void SetSelectedFieldSlots(std::size_t count);
     int FieldCount() const;
@@ -258,11 +259,8 @@ struct Interface : Relic::Attune {
     void PurgeField(Core::Hash address);
     void SyncSelectedField();
 
-    void ExpireMemory();
-    void BeforeExpiry();
-    void AfterExpiry();
-    std::optional<Core::Key> ExpiringSelection;
-    std::size_t ExpiringCount=0;
+    std::optional<Core::Key> WormKey(int row) const;
+    int WormRow(const Core::Key& key) const;
     struct ShellEntry {Core::Key Signed;};
     std::vector<ShellEntry> ShellRows() const;
     void FocusShellRow(int index,int visible=10);
@@ -270,7 +268,8 @@ struct Interface : Relic::Attune {
     Clock::time_point PartialEscapeSince=Clock::time_point::min();
     Clock::time_point MessageUntil=Clock::time_point::min();
     explicit Interface(std::optional<std::uint16_t> listen,std::string bind,
-                 std::optional<Relic::Crumb::Entropy> soulcrum=std::nullopt);
+                 std::optional<Relic::Crumb::Entropy> soulcrum=std::nullopt,std::filesystem::path portable={});
+    void SaveSettings();
     void ToggleScribe();
     bool ClipboardCopy(const Relic::SharedObject& item);
     void PastePortalInput();

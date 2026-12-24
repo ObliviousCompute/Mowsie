@@ -42,7 +42,7 @@ private:
 class Focus {
 public:
     static constexpr std::size_t PendingLimit=32*1024*1024, AssemblyLimit=36, CompletedLimit=64, AssembliesPerField=9;
-    static constexpr auto AssemblyLifetime=Prism::Reachability/100;
+    static constexpr auto AssemblyLifetime=Hex::Flux<5>;
     static constexpr std::size_t HeaderBytes=56;
     static constexpr std::size_t MaxDatagramBytes=1100, ChunkPayloadBytes=MaxDatagramBytes-HeaderBytes;
     enum class Status {NotChunk, Duplicate, Fresh, Complete, Invalid, Busy};
@@ -54,7 +54,7 @@ public:
     };
     // Active work is protected; completed provenance rolls off in bounded order.
     Focus(std::size_t maxPendingBytes=PendingLimit,std::size_t maxAssemblies=AssemblyLimit,
-          std::size_t maxCompleted=CompletedLimit,std::chrono::microseconds lifetime=AssemblyLifetime)
+          std::size_t maxCompleted=CompletedLimit,Hex::Clock::duration lifetime=AssemblyLifetime)
         :MaxPendingBytes(maxPendingBytes),MaxAssemblies(maxAssemblies),
          MaxCompleted(maxCompleted),Lifetime(lifetime) {}
     void ResizeSet(std::size_t capacity){Machines.Resize(capacity);}
@@ -98,7 +98,7 @@ private:
         std::array<Core::Byte,16> Fingerprint{};
         auto operator<=>(const Key&) const = default;
     };
-    using Clock=std::chrono::steady_clock;
+    using Clock=Hex::Clock;
     struct Fuse {
         Fuse(std::uint16_t total,Clock::time_point now)
             :Progress(now),Origins(std::make_shared<FocusOrigins>(total)){}
@@ -119,7 +119,7 @@ private:
     std::size_t MaxPendingBytes;
     std::size_t MaxAssemblies;
     std::size_t MaxCompleted;
-    std::chrono::microseconds Lifetime;
+    Clock::duration Lifetime;
     std::vector<Core::Key> ExpiredFields;
     std::vector<Recovery> Recovered;
     void Sweep(Clock::time_point now, const Core::Horizon* local);

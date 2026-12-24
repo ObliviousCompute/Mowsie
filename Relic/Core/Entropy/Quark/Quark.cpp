@@ -51,10 +51,10 @@ bool TextMatches(const TailData& data,std::string_view text) {
 }
 Hash PrimeChild(const Hash& field,const Key& sender){Bytes data;Append(data,field);Append(data,sender);return Digest("OC:AMBER:GENESISCHILD:1",data);}
 Hash Quark::DeriveChild(const Hash& field,const Key& sender,const Key& recipient,
-                        std::uint64_t salt,const Hash& parent,const TailData& content,std::uint32_t flux,std::uint16_t cusp){
+                        std::uint64_t salt,const Hash& parent,const TailData& content,std::uint32_t base,std::uint16_t cusp){
     if(salt>UINT32_MAX)throw Fault(ErrorKind::Overflow,"Quark Mass exceeds 4 bytes");
     Bytes data;data.reserve(160);Append(data,field);Append(data,sender);Append(data,recipient);
-    AppendU32(data,static_cast<std::uint32_t>(salt));Append(data,parent);AppendU32(data,flux);AppendU16(data,cusp);Append(data,content);
+    AppendU32(data,static_cast<std::uint32_t>(salt));Append(data,parent);AppendU32(data,base);AppendU16(data,cusp);Append(data,content);
     return Digest("OC:AMBER:CHILD:3",data);
 }
 Hash Quark::WitnessParent() const {
@@ -74,13 +74,13 @@ Hash Quark::Authorization(const Hash& field,const Key& sender,const Hash& parent
     return Digest("OC:AMBER:AUTH:34",data);
 }
 static Quark Build(const Hash& field, const Key& sender, const Key& recipient, std::uint64_t salt,
-                   const Hash& parent, const TailData& content, std::uint32_t flux, std::uint16_t cusp) {
-    const auto child = Quark::DeriveChild(field, sender, recipient, salt, parent, content, flux, cusp);
-    return {field, sender, recipient, parent, child, static_cast<std::uint32_t>(salt), flux, cusp, content, {}};
+                   const Hash& parent, const TailData& content, std::uint32_t base, std::uint16_t cusp) {
+    const auto child = Quark::DeriveChild(field, sender, recipient, salt, parent, content, base, cusp);
+    return {field, sender, recipient, parent, child, static_cast<std::uint32_t>(salt), base, cusp, content, {}};
 }
 
 Quark Quark::Prepare(const Hash& field,const Key& sender,const Key& recipient,
-                  std::uint64_t salt,const Hash& parent,std::string_view message,std::uint32_t flux,std::uint16_t cusp){
+                  std::uint64_t salt,const Hash& parent,std::string_view message,std::uint32_t base,std::uint16_t cusp){
     if(salt>UINT32_MAX)throw Fault(ErrorKind::Overflow,"Quark Mass exceeds 4 bytes");
     if(sender!=recipient && salt==0)throw Fault(ErrorKind::Invalid,"zero Salt requires self-directed Quark");
     TailData content{};
@@ -89,26 +89,26 @@ Quark Quark::Prepare(const Hash& field,const Key& sender,const Key& recipient,
         std::copy(message.begin(),message.end(),content.begin());
         if(FacetPayload(content).size()+1!=message.size())throw Fault(ErrorKind::Invalid,"wrong Facet length");
     }else content=InlineTail(message);
-    return Build(field, sender, recipient, salt, parent, content, flux, cusp);
+    return Build(field, sender, recipient, salt, parent, content, base, cusp);
 }
 Quark Quark::PrepareInvite(const Hash& field,const Key& sender,const Key& recipient,
-                        std::uint64_t salt,const Hash& parent,std::uint32_t flux,std::uint16_t cusp) {
+                        std::uint64_t salt,const Hash& parent,std::uint32_t base,std::uint16_t cusp) {
     if(salt>UINT32_MAX)throw Fault(ErrorKind::Overflow,"Quark Mass exceeds 4 bytes");
     if(sender==recipient || salt==0)
         throw Fault(ErrorKind::Invalid,"Gluon needs a positive external recipient");
     TailData content{};content[0]=GluonMarker;
-    return Build(field, sender, recipient, salt, parent, content, flux, cusp);
+    return Build(field, sender, recipient, salt, parent, content, base, cusp);
 }
 bool IsGluon(const Quark& q) {return q.Tail[0]==GluonMarker;}
 Quark Quark::PreparePrime(const Hash& field,const Key& sender,const Hash& fundingChild,
-                           const Signature& fundingSignature,std::uint32_t flux,std::uint16_t cusp) {
-    return Build(field, sender, sender, 0, fundingChild, PrimeCommitment(fundingSignature), flux, cusp);
+                           const Signature& fundingSignature,std::uint32_t base,std::uint16_t cusp) {
+    return Build(field, sender, sender, 0, fundingChild, PrimeCommitment(fundingSignature), base, cusp);
 }
 
 std::array<Byte,QuarkBytes> Quark::Wire() const {
     Bytes data;data.reserve(QuarkBytes);
     Append(data,Sender);Append(data,Recipient);Append(data,Parent);
-    Append(data,Child);AppendU32(data,Salt);AppendU32(data,Flux);AppendU16(data,Cusp);Append(data,Tail);Append(data,SignBytes);
+    Append(data,Child);AppendU32(data,Salt);AppendU32(data,Base);AppendU16(data,Cusp);Append(data,Tail);Append(data,SignBytes);
     if(data.size()!=QuarkBytes)throw Fault(ErrorKind::Invalid,"Quark wire length invariant");
     std::array<Byte,QuarkBytes> result{};
     std::copy(data.begin(),data.end(),result.begin());
@@ -124,7 +124,7 @@ std::array<Byte,RoutedQuarkBytes> Quark::RoutedWire() const {
 Quark Quark::Read(Reader& r,const Hash& field,bool authenticate) {
     Quark q;
     q.FieldAddress=field;q.Sender=r.Take<32>();q.Recipient=r.Take<32>();q.Parent=r.Take<32>();
-    q.Child=r.Take<32>();q.Salt=r.U32();q.Flux=r.U32();q.Cusp=r.U16();q.Tail=r.Take<InlineTextBytes>();q.SignBytes=r.Take<64>();
+    q.Child=r.Take<32>();q.Salt=r.U32();q.Base=r.U32();q.Cusp=r.U16();q.Tail=r.Take<InlineTextBytes>();q.SignBytes=r.Take<64>();
     if(authenticate)q.Verify();
     return q;
 }

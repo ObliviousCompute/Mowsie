@@ -1,5 +1,6 @@
 // Optional desktop companion. No GTK dependency in the terminal application.
 #include <gtk/gtk.h>
+#include "Relic/Inlay/Hex/Hex.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,7 +35,7 @@ void Transfer(GtkWindow* window){
         if(!gdk_clipboard_is_local(cb))std::exit(0);
     }),nullptr);
     if(window)gtk_widget_set_visible(GTK_WIDGET(window),false);
-    alarm(0);
+    ::ualarm(0,0);
     if(write(ready,"1",1)!=1)std::exit(1);
     close(ready);
 }
@@ -63,7 +64,9 @@ int main(int argc,char** argv){
         std::freopen("/dev/null","w",stdout);
     }else if(std::strcmp(argv[1],"paste")!=0)return 1;
 
-    alarm(2);
+    constexpr auto timeout=std::chrono::duration_cast<std::chrono::microseconds>(Relic::Hex::Flux<5>);
+    static_assert(timeout<std::chrono::seconds{1});
+    ::ualarm(static_cast<useconds_t>(timeout.count()),0);
     // X11 (including XWayland) can access the selection without a surface.
     if(!std::getenv("GDK_BACKEND"))g_setenv("GDK_BACKEND","x11,wayland",false);
     if(!gtk_init_check())return 1;

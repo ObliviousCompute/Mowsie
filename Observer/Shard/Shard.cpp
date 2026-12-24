@@ -1,4 +1,5 @@
 #include "Observer/Shard/Shard.hpp"
+#include "Relic/Inlay/Hex/Hex.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -47,7 +48,7 @@ std::uint64_t PublicSeed(std::string_view key) {
         }
         if(ok)return seed;
     }
-    // Demo fallback only; not a cryptographic identity.
+    // Non-key display labels affect only the mesh.
     for(unsigned char c:key){seed^=c;seed*=1099511628211ULL;}
     return seed;
 }
@@ -149,10 +150,12 @@ std::vector<Cell> Render(const Mesh& mesh,int columns,int rows,double seconds,
     std::vector<double> depth(pixelsCount,-1e9);
     std::vector<Rgb> color(pixelsCount);
     std::vector<unsigned char> visible(pixelsCount,0);
-    const double yaw=2*pi*seconds/11.2+.32;
-    const double pitch=.09+.11*std::sin(seconds*.35);
-    const double roll=.022*std::sin(seconds*.48);
-    const double bob=.045*std::sin(seconds*.75);
+    constexpr double cycle=Relic::Hex::FluxSeconds<4>;
+    const double phase=2*pi*std::fmod(seconds,cycle)/cycle;
+    const double yaw=phase+.32;
+    const double pitch=.09+.11*std::sin(phase);
+    const double roll=.022*std::sin(phase);
+    const double bob=.045*std::sin(phase);
     double minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9,minZ=1e9,maxZ=-1e9;
     for(Vec3 v:mesh.vertices){
         minX=std::min(minX,v.x);maxX=std::max(maxX,v.x);

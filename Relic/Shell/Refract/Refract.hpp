@@ -20,7 +20,12 @@ namespace Relic {
 // Origins identify transport endpoints, not Field participants.
 class Refract {
 public:
-    static constexpr auto RefreshMin=Prism::Reachability/10, RefreshMax=Prism::Reachability;
+    static constexpr auto RefreshMin=Hex::Flux<4>, RefreshMax=Hex::Flux<3>;
+    static constexpr auto RelayWindow=Hex::Flux<5>, RelayBucket=Hex::Flux<7>, FrameGap=Hex::Flux<9>;
+    static constexpr std::size_t BytesPerSecond(std::size_t bytes){
+        // Window samples are not a one-second count. Report the same SI unit as Limit().
+        return static_cast<std::size_t>(static_cast<double>(bytes)/std::chrono::duration<double>(RelayWindow).count()+0.5);
+    }
     Refract(std::string bindAddress,std::uint16_t port,Focus& focus);
     ~Refract();
     Refract(const Refract&)=delete;
@@ -114,8 +119,8 @@ private:
     double Burst() const {return std::max<double>(Focus::MaxDatagramBytes,RelayLimit);}
     Focus& WireFocus;
     bool Blocked(const Core::Key& arc) const;
-    mutable std::deque<std::pair<std::chrono::steady_clock::time_point,std::size_t>> RelaySamples;
-    void Prune(std::chrono::steady_clock::time_point now) const;
+    mutable std::deque<std::pair<Prism::Time,std::size_t>> RelaySamples;
+    void Prune(Prism::Time now) const;
     bool Relay(std::span<const Core::Byte> bytes,const Origin& destination) const;
     // Supplier evidence is shared across route groups, never between different objects.
     bool Eclipse(std::span<const Core::Byte> bytes, std::span<const Origin> routes, bool relay,

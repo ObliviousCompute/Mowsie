@@ -1,3 +1,4 @@
+// BIP-39 English word list — 2,048 Crumbs. Order is part of the recovery format.
 R"BIP39(
 abandon
 ability

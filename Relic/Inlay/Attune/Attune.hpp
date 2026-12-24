@@ -6,7 +6,6 @@
 #include <memory>
 #include <set>
 #include "Relic/Core/Horizon/Capture/Capture.hpp"
-#include <chrono>
 #include <map>
 #include <span>
 #include <vector>
@@ -38,6 +37,17 @@ struct Attune {
         std::size_t pending=Relic::Focus::PendingLimit,std::size_t assemblies=Relic::Focus::AssemblyLimit,std::size_t completed=Relic::Focus::CompletedLimit);
     bool SetFacetInterest(const Core::Key& arc,Relic::Mode state,std::string name);
     void Conjure(const std::filesystem::path& seed={});
+    // Use after unlocking, before Conjure. Portable mode never consults sibling legacy caches.
+    void OpenInvoke(const std::filesystem::path& file);
+    bool Portable() const {return !PortableFile.empty();}
+    std::filesystem::path InvokePath() const;
+    std::string ComputeRows;
+    static constexpr std::size_t StasisLimit=128u*1024u*1024u;
+    void ExportLegacy(const std::filesystem::path& home,const std::filesystem::path& destination,std::string_view password);
+    void SaveGlyph() const;
+    void Migrate(const std::filesystem::path& source,const std::filesystem::path& destination,std::string_view password);
+    static constexpr auto GlyphWindow=Hex::Flux<3>;
+    void Checkpoint();
     void Bootstrap(const std::filesystem::path& seed={});
     std::string PhotonRows;
     void ParseProfile(std::string_view profile);
@@ -49,16 +59,15 @@ struct Attune {
         std::function<void(const WormEvent&,const Relic::Origin&)> Conversation;
         std::function<void(const EvidenceEvent&,const Relic::Origin&,std::size_t)> Evidence;
         std::function<void(Core::Hash)> Field;
-        std::function<void()> BeforeExpiry, AfterExpiry;
     };
     void PollNetwork(const ViewEvents& view);
+    static constexpr auto DirectoryWindow=Hex::Flux<5>, SnapshotWindow=Hex::Flux<4>;
     void Service(Relic::Prism::Time now,const ViewEvents& view);
     void RefreshHeartbeat(bool announce);
     void Flush();
     void RememberField(Core::Hash address,bool acquire=true);
     bool Recite() const;
     bool SaveGeometry() const;
-    void ExpireMemory();
     void OpenNetwork(const std::string& bind,std::uint16_t port);
     void Contact(const Core::Key& key);
     void RequestField(const Core::Hash& field,bool purge=false);
@@ -71,10 +80,14 @@ struct Attune {
 private:
     void Recover(const ViewEvents& view);
     void Deliver(const ViewEvents& view, const EvidenceEvent& observed, const Origin& from, std::size_t size);
-    Time NextDirectory=Time::min();
-    Time NextMemorySweep=Time::min();
+    Time NextSnapshot=Time::min(),NextMemorySweep=Time::min();
     std::map<Core::Key,Time> WormHeartbeats;
     std::filesystem::path DexFile;
+    std::filesystem::path PortableFile;
+    Core::Key GlyphID{};
+    std::vector<Core::Hash> RestoreGlyph();
+    void ExportPair(const std::filesystem::path& destination,std::string_view password);
+    void FinishRestoration(const std::vector<Core::Hash>& fields);
     std::vector<Core::Key> Interests() const;
 
 };

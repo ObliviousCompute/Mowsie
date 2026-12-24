@@ -64,9 +64,9 @@ Phase Shard::Phase(Horizon& horizon,const Packet& packet) {
 Outcome Shard::Observe(Horizon& horizon,Core::Phase encounter,bool projected,bool relayIncoming) {
     const auto field=encounter.Input.FieldAddress();
     const auto it=horizon.Fields().find(field);
-    const auto base=it==horizon.Fields().end()?std::nullopt:std::optional{it->second.Fingerprint};
+    const auto bias=it==horizon.Fields().end()?std::nullopt:std::optional{it->second.Fingerprint};
     // A prepared encounter cannot commit against a different realization.
-    if(base!=encounter.Base){encounter=Phase(horizon,encounter.Input);projected=false;}
+    if(bias!=encounter.Bias){encounter=Phase(horizon,encounter.Input);projected=false;}
     auto outcome=Admit(horizon,encounter);
     if(relayIncoming && !projected)outcome.Outbox.insert(outcome.Outbox.begin(),std::make_move_iterator(encounter.Particles.begin()),std::make_move_iterator(encounter.Particles.end()));
     if (outcome.Realized() || outcome.Result == Notice::Deferred) {

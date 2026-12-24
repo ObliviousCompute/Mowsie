@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <set>
 #include "Relic/Inlay/Hex/Hex.hpp"
+#include "Relic/Inlay/Invoke/Records.hpp"
 #include "Relic/Core/Void/Strings/Strings.hpp"
 #include <map>
 #include <optional>
@@ -21,7 +22,13 @@ public:
     static Core::Key SpawnSeed(const Entropy& entropy,std::uint32_t index){return Relic::Hex::BIP39::SpawnSeed(entropy,index);}
     static std::string PublicIdentity(const std::filesystem::path& file);
     static bool Exists(const std::filesystem::path& file);
-    static void Create(const std::filesystem::path& file,const Entropy& entropy,std::string_view password);
+    static bool Passwordless(const std::filesystem::path& file);
+    // No Secret is an explicit choice, not a failed/empty protected password.
+    static void Create(const std::filesystem::path& file,const Entropy& entropy,std::optional<std::string_view> password);
+    static std::optional<std::string_view> OptionalSecret(std::string_view input){
+        if(input.empty())return std::nullopt;
+        return input;
+    }
     static Entropy Unlock(const std::filesystem::path& file,std::string_view password);
     static void ChangeSecret(const std::filesystem::path& file,std::string_view oldSecret,std::string_view newSecret);
     // Recovery of a matching account: caller must verify the Spawn-0 account identity.
@@ -54,6 +61,14 @@ struct PersonalCell {
     std::uint32_t Salt() const {return Cell?Cell->Salt:0;}
     Core::Hash Child() const {return Latest()?Latest()->Child:Core::Hash{};}
 };
+// A guard on our own signing line, not a balance, receipt or replacement snapshot.
+struct Continuum {
+    Core::Hash Parent{},Child{};
+    std::uint16_t Cusp{};
+    bool Matches(const Core::Quark* q)const{
+        return q && q->Parent==Parent && q->Child==Child && q->Cusp==Cusp;
+    }
+};
 class Covet final {
 public:
     class Scale {
@@ -65,9 +80,9 @@ public:
         Scale& operator=(const Scale&)=delete;
         const std::string& Name() const {return WormName;}
         Core::Key Address() const;
-        bool Live(std::chrono::system_clock::time_point now=std::chrono::system_clock::now()) const;
+        std::chrono::seconds Remaining(Hex::Wall::time_point now=Hex::Wall::now()) const {return Hex::Remaining(BirthUtc,Age(),now);}
+        bool Live(Hex::Wall::time_point now=Hex::Wall::now()) const {return Remaining(now).count()>0;}
         std::uint16_t SecondsSinceBirth() const;
-        std::chrono::seconds Remaining() const;
         Relic::Worm Publish(std::span<const Relic::WormMessage> messages);
         std::vector<Relic::WormMessage> Open(const Relic::Worm& state);
     private:
@@ -83,7 +98,8 @@ public:
         std::string WormName;
         std::uint32_t BirthUtc=0;
         std::uint16_t AgeBase=0;
-        std::chrono::steady_clock::time_point AgeSince=std::chrono::steady_clock::now();
+        std::uint32_t AgeTick=Core::NowTick();
+        Hex::Clock::time_point AgeSince=Hex::Clock::now();
         std::uint16_t Age() const;
         void ObserveAge(std::uint16_t age);
     };
@@ -100,6 +116,9 @@ public:
     bool OwnsKey(Core::Key key) const;
     void Bind(Core::Hash field,Core::Key identity);
     void ForgetField(const Core::Hash& field);
+    const Continuum* Last(const Core::Hash& field,const Core::Key& signer) const;
+    bool Incremental()const{return Indexed;}
+    bool Ready(const Core::Hash& field,const Core::Key& signer,const Core::Quark* q)const;
     PreparedWorm CreateWormAs(Core::Key sender,std::string_view ownName,
                              const Core::Key& recipient,std::string_view wormName) const;
     // Relic binds its private Worm custody to the protected identity.
@@ -115,18 +134,28 @@ public:
     bool CanSign(Core::Hash field,Core::Key signer) const;
     std::vector<Core::Key> Signers(Core::Hash field) const;
     Core::Quark SignQuark(Core::Hash field,Core::Key signer,Core::Key recipient,std::uint64_t salt,
-                         const Core::Hash& parent,std::string_view text,std::uint32_t flux=0,std::uint16_t cusp=1) const;
+                         const Core::Hash& parent,std::string_view text,std::uint32_t base=0,std::uint16_t cusp=1) const;
     Core::Quark SignInvite(Core::Hash field,Core::Key signer,Core::Key recipient,std::uint64_t salt,
-                          const Core::Hash& parent,std::uint32_t flux=0,std::uint16_t cusp=1) const;
+                          const Core::Hash& parent,std::uint32_t base=0,std::uint16_t cusp=1) const;
     Core::Quark SignPrime(Core::Hash field,Core::Key signer,const Core::Hash& fundingChild,
-                          const Core::Signature& fundingSignature,std::uint32_t flux=0,std::uint16_t cusp=1) const;
+                          const Core::Signature& fundingSignature,std::uint32_t base=0,std::uint16_t cusp=1) const;
     Core::Quark Advance(const LocalQuarkIntent& intent,const PersonalCell& cell);
     std::optional<Core::Quark> Excite(Core::Hash field,Core::Key signer,const PersonalCell& cell);
     std::optional<Core::Quark> Root(Core::Hash field,Core::Key signer,const PersonalCell& cell,unsigned priorCusp);
 private:
     void CheckChild(Core::Hash field,Core::Key signer,const PersonalCell& cell) const;
     Core::Quark Retain(Core::Quark q);
-    std::map<std::pair<Core::Hash,Core::Key>,Core::Hash> Children;
+    std::map<std::pair<Core::Hash,Core::Key>,Continuum> Children;
+    bool Indexed=false;
+    mutable Journal InvokeLog,GlyphLog;
+    mutable Hex::Clock::time_point DirtySince=Hex::Clock::time_point::max();
+    void Dirty()const;
+    void ReadInvoke(Core::Bytes& data);
+    friend struct Attune;
+    bool Portable=false,Restoring=false;
+    mutable bool ContentsChanged=false;
+    Core::Bytes ReadStasis() const;
+    void WriteStasis(std::span<const Core::Byte> bytes) const;
     friend class Prism;
     std::vector<std::pair<Core::Key,Scale>> Scales;
     Scale* FindScale(const Core::Key& arc) noexcept;

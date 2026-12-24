@@ -87,15 +87,15 @@ std::vector<Refract::PreparedInput> Refract::Poll(){
     WireFocus.Machines.Run(batch.size(),[&](Shard& shard,std::size_t i){auto& item=batch[i];if(item.First)shard.Authenticate(item.Prepared,item.Input.first);});
     return batch;
 }
-void Refract::Prune(std::chrono::steady_clock::time_point now) const {
-    while(!RelaySamples.empty() && now-RelaySamples.front().first>=std::chrono::seconds(1))
+void Refract::Prune(Prism::Time now) const {
+    while(!RelaySamples.empty() && now-RelaySamples.front().first>=RelayWindow)
         RelaySamples.pop_front();
 }
 std::size_t Refract::Rate() const {
-    Prune(std::chrono::steady_clock::now());
+    Prune(Prism::Clock::now());
     std::size_t sum=0;
     for(const auto& sample:RelaySamples)sum+=sample.second;
-    return sum;
+    return BytesPerSecond(sum);
 }
 void Refract::Limit(std::uint32_t bytesPerSecond){
     RelayLimit=bytesPerSecond;
@@ -263,13 +263,14 @@ void Refract::Serve(const Core::Packet& packet,const Origin& requester) const {
 // Only local Genesis and requested replies carry a complete Singularity.
 // Encode and split once across the entire set of recipients.
 void Refract::Supply(const Core::Packet& packet,std::span<const Origin> routes,bool relay) const {
-    if(routes.empty() || !ObservedPrism || Blocked(packet.FieldAddress()))return;
+    if(routes.empty() || !ObservedPrism || Blocked(packet.FieldAddress()) ||
+       ObservedPrism->ContinuumPending(packet.FieldAddress()))return;
     const auto bytes=packet.Encode();
     if(bytes.size()<Focus::MaxDatagramBytes){Eclipse(bytes,routes,relay,nullptr);return;}
     const auto frames=Focus::Split(bytes);
     for(const auto& frame:frames){
         Eclipse(frame,routes,relay,nullptr);
-        if(&frame!=&frames.back())std::this_thread::sleep_for(std::chrono::microseconds(65));
+        if(&frame!=&frames.back())std::this_thread::sleep_for(FrameGap);
     }
 }
 std::optional<Refract::Datagram> Refract::Receive(PreparedDatagram* input) {
@@ -318,7 +319,7 @@ bool Refract::Relay(std::span<const Core::Byte> bytes,const Origin& destination)
     if(!TrySend(bytes,destination))return false;
     const auto now=Prism::Clock::now();
     Prune(now);
-    if(!RelaySamples.empty() && now-RelaySamples.back().first<std::chrono::milliseconds(10))RelaySamples.back().second+=bytes.size();
+    if(!RelaySamples.empty() && now-RelaySamples.back().first<RelayBucket)RelaySamples.back().second+=bytes.size();
     else RelaySamples.emplace_back(now,bytes.size());
     return true;
 }
@@ -342,6 +343,8 @@ void Refract::Publish(const Relic::Worm& state,const std::optional<Origin>& repl
 void Refract::Dispatch(std::span<const Core::Byte> bytes,const std::optional<Origin>& reply) const {
     const auto kind=Focus::Classify(bytes);
     if(kind==Kind::Worm){Publish(Worm::Decode(bytes),reply);return;}
+    // A Scale is routed by recipient but also belongs to its trailing Worm Arc.
+    if(kind==Kind::Scale && Blocked(Prism::Prefix(bytes.last(32))))return;
     if(kind==Kind::Arc || kind==Kind::Scale)Route(bytes,kind,reply);
 }
 void Refract::Obscure(const Core::Packet& packet, const std::optional<Origin>& ingress,

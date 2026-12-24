@@ -25,6 +25,7 @@ struct EvidenceEvent {
     std::string Reason{};
     std::optional<Core::Hash> EconomicField{};
     std::optional<Heartbeat> Beat{};
+    bool Snapshot=false; // complete Singularity, including a failed admission
 };
 
 class Refract;

@@ -6,7 +6,7 @@
 namespace Mowsie {
 
     void Interface::RefreshFieldRows(){
-        const auto alive=[&](const auto& row){return Geometry.HasField(row.Address);};
+        const auto alive=[&](const auto& row){return Geometry.HasField(row.Address)||(Geometry.Contains(row.Address)&&Geometry.ContinuumPending(row.Address));};
         const auto allowed=[&](const auto& row){return !Geometry.Blocked(row.Address);};
         if(std::all_of(KnownFields.begin(),KnownFields.end(),alive) && std::is_partitioned(KnownFields.begin(),KnownFields.end(),allowed))return;
         const auto selected=[&](int i)->std::optional<Core::Hash>{return i>=0&&i<static_cast<int>(KnownFields.size())?std::optional{KnownFields[static_cast<std::size_t>(i)].Address}:std::nullopt;};
@@ -77,10 +77,8 @@ namespace Mowsie {
     void Interface::FieldArrow(bool horizontal,bool positive){
         if(FieldCreating){
             if(horizontal&&FieldCreateFocus>=2&&FieldCreateFocus<=4){
-                auto& cursor=FieldCursor[static_cast<std::size_t>(FieldCreateFocus-2)];
-                const auto& value=FieldDraft[static_cast<std::size_t>(FieldCreateFocus-2)];
-                if(positive)cursor=std::min(cursor+1,value.size());
-                else if(cursor)--cursor;
+                const auto i=static_cast<std::size_t>(FieldCreateFocus-2);
+                Runes{FieldDraft[i],FieldCursor[i]}.Key(positive?"right":"left",i==2?10:16);
             }else if(!horizontal){
                 FieldGo(std::clamp(FieldCreateFocus+(positive?1:-1),1,4));
             }
@@ -113,24 +111,11 @@ namespace Mowsie {
             return key.size()==1||key=="clear"||key=="backspace"||key=="delete";
         const auto i=static_cast<std::size_t>(FieldCreateFocus-2);
         FieldInvalid[i]=false;
-        auto& value=FieldDraft[i];auto& cursor=FieldCursor[i];
-        if(key=="clear"){
-            value.clear();cursor=0;return true;
-        }
-        if(key=="backspace"||key=="delete"){
-            Toolbox::EraseBeforeCursor(value,cursor);
-            return true;
-        }
-        if(key.size()!=1||key[0]<32||key[0]>126)return false;
         const bool mass=i==2;
-        if(mass&&(key[0]<'0'||key[0]>'9')){
-            if(key==",")return true;
-            Note("Mass takes digits only");return true;
-        }
-        const auto limit=mass?10u:16u;
-        if(value.size()>=limit){Note(mass?"Mass is at most ten digits":"Names max 16 bytes");return true;}
-        Toolbox::InsertAtCursor(value,cursor,key,limit);
-        return true;
+        const auto result=Runes{FieldDraft[i],FieldCursor[i]}.Key(key,mass?10:16,mass);
+        if(result==Runes::Result::Invalid)Note("Mass takes digits only");
+        if(result==Runes::Result::Full)Note(mass?"Mass is at most ten digits":"Names max 16 bytes");
+        return result!=Runes::Result::Pass;
     }
 
 
@@ -191,7 +176,7 @@ namespace Mowsie {
     void Interface::SyncField(Core::Hash address){
 
         if(Geometry.Blocked(address)){Note("Inactive Facet");return;}
-        if(!Udp || !Geometry.HasField(address)){
+        if(!Udp || (!Geometry.HasField(address)&&!Geometry.ContinuumPending(address))){
             Note("Sync requires a locally admitted Field and network");return;
         }
         try {
@@ -203,8 +188,12 @@ namespace Mowsie {
     void Interface::PurgeField(Core::Hash address){
         try{
             unsigned cusp=0;
-            if(const auto owner=Custody.PublicArc();owner&&Geometry.HasField(address))
-                if(const auto* q=Geometry.Personal(address,*owner).Latest())cusp=q->Cusp;
+            if(const auto owner=Custody.PublicArc()){
+                if(Geometry.HasField(address)){
+                    if(const auto* q=Geometry.Personal(address,*owner).Latest())cusp=q->Cusp;
+                }
+                if(const auto* saved=Custody.Last(address,*owner))cusp=std::max<unsigned>(cusp,saved->Cusp);
+            }
             RequestField(address,true);
             PurgeNotice=PurgeStatus{address,(cusp/10+1)*10,{}};
         }
@@ -224,7 +213,7 @@ namespace Mowsie {
 void Interface::TraceEnter(){
     if(Selection<1||Selection>5)return;
     if(Selection==3){
-        MatrixLeave();Selection=3;AlignFlashUntil=Clock::now()+320ms;return;
+        MatrixLeave();Selection=3;AlignFlashUntil=Clock::now()+Flux<5>;return;
     }
     const int i=Selection-1;
     if(!TraceEditing){
@@ -238,7 +227,7 @@ void Interface::TraceEnter(){
         case 2: Settings.Dust=value;WireFocus.SetDustWindow(value);break;
         case 4: Settings.Tails=value;Geometry.SetTailCapacity(value);break;
     }
-    Save(Settings);TraceEditing=false;
+    SaveSettings();TraceEditing=false;
 }
 void Interface::MatrixFreeze(){
     Selection=0;TraceEditing=false;
@@ -264,7 +253,7 @@ void Interface::CopyMatrixLine(){
 
 void Interface::MatrixCopy(std::string_view data){
     const bool ok=!data.empty()&&Clipboard::CopyPublic(data,false);
-    TraceFlashUntil=Clock::now()+320ms;
+    TraceFlashUntil=Clock::now()+Flux<5>;
     MatrixAppend(ok?"Copied":"Copy failed");
 }
 
@@ -272,9 +261,9 @@ void Interface::MatrixAppend(std::string entry){
     if(!TraceOpen)return;
     // A bounded diagnostic recording, not an economic ledger. Use wall-clock
     // time only for operator correlation across computers, never admissibility.
-    const auto now=std::chrono::system_clock::now();
+    const auto now=Relic::Hex::Wall::now();
     const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()%1000;
-    const std::time_t seconds=std::chrono::system_clock::to_time_t(now);
+    const std::time_t seconds=Relic::Hex::Wall::to_time_t(now);
     std::tm utc{};
     gmtime_r(&seconds,&utc);
     char clock[24]{};
@@ -318,8 +307,11 @@ void Interface::RenderTrace(Canvas& c){
             // Round Dust left and Shards right on the half-cell tie.
             const int offset=!editing&&i==4?1:0;
             Window::Inset(c,y,bx,buttonWidth,lit&&!editing?Palette::Focus:Palette::SecondaryBorder);
-            c.PutBold(y+1,bx+(buttonWidth-Window::Cells(label))/2+offset,label,(aligned||(active&&i!=2))?Palette::Focus:Palette::Secondary);
+            const int textX=bx+(buttonWidth-Window::Cells(label))/2+offset;
+            c.PutBold(y+1,textX,label,(aligned||(active&&i!=2&&!editing))?Palette::Focus:Palette::Secondary);
+            if(editing)c.PutCursor(y+1,textX,TraceNumber.Text,TraceNumber.Cursor);
             c.Target(bx,y,bx+buttonWidth-1,y+2,i+1,true);
+            if(editing)c.Editor(y+1,bx+1,bx+buttonWidth-2,i+1,textX,TraceNumber.Text);
         }
         const auto& entries=MatrixFrozen?FieldMatrixFrozen:FieldMatrixLog;
         const int available=std::max(0,bottom-frameY-2);
@@ -340,7 +332,7 @@ void Interface::RenderTrace(Canvas& c){
 }
 
 
-void Interface::RenderFields(Canvas& c,Clock::time_point) {
+void Interface::RenderFields(Canvas& c,Clock::time_point now) {
     using T=Canvas::Tone;
     // Two adjoining compartments in a seven-row brick. Bricks touch in
     // both directions; only the terminal's outer rail has unused space.
@@ -378,15 +370,24 @@ void Interface::RenderFields(Canvas& c,Clock::time_point) {
         else c.Target(x,y,x+tileWidth-1,y+tileHeight-1,603,true);
         const bool selected=InPage&&FieldFocus==field&&!draft;
         const bool actual=!draft&&data>=0&&data<static_cast<int>(KnownFields.size());
-        int active=0,occupied=0;bool blocked=false;
+        int active=0,occupied=0;bool blocked=false,pending=false;
+        auto verdict=bitmapBorder;
         std::string name,currency,amount,strings;
         if(actual){
-            const auto& address=KnownFields[static_cast<std::size_t>(data)].Address;
-            const auto state=Geometry.Describe(address);
-            name=state.Name;
-            currency=state.Currency;
-            amount=CompactMass(state.Mass);
-            strings=CompactMass(state.Strings);
+            const auto& tile=KnownFields[static_cast<std::size_t>(data)];
+            const auto& address=tile.Address;
+            if(now<tile.VerdictUntil)verdict=ThemeRgb(c.ThemeConfig.Colors,tile.Verdict);
+            pending=Geometry.ContinuumPending(address);
+            if(pending){
+                name=PortalFieldName(data);
+                currency="Sync pending";
+            }else{
+                const auto state=Geometry.Describe(address);
+                name=state.Name;
+                currency=state.Currency;
+                amount=CompactMass(state.Mass);
+                strings=CompactMass(state.Strings);
+            }
             blocked=Geometry.Blocked(address);
             if(!Geometry.Blocked(address)){active=static_cast<int>(WireFocus.Slots(address));occupied=static_cast<int>(WireFocus.ActiveAssemblies(address));}
         }
@@ -416,7 +417,7 @@ void Interface::RenderFields(Canvas& c,Clock::time_point) {
                 if(actual&&!blocked)c.Target(bx+2+2*col,by+1+row,bx+3+2*col,by+1+row,1000+field*10+slot,true);
 
                 const auto graphic=Canvas::Bitmap4x4(0xffffu);
-                c.PutRgb(by+1+row,bx+2+2*col,graphic,selected&&FieldControl==slot+1?focus:slot<occupied?MixRgb(graphA,graphB,static_cast<double>(slot)/8.0):lit?bitmapBorder:inactive);
+                c.PutRgb(by+1+row,bx+2+2*col,graphic,selected&&FieldControl==slot+1?focus:slot<occupied?MixRgb(graphA,graphB,static_cast<double>(slot)/8.0):lit?verdict:inactive);
             }
         }
         // "Field: " + 16 bytes + a trailing blank fits the 24-cell chamber.
@@ -435,17 +436,12 @@ void Interface::RenderFields(Canvas& c,Clock::time_point) {
                 if(editing)c.Put(r,tx,label,T::Primary);
                 else if(invalid)c.PutRgb(r,tx,label,warning);
                 else c.Put(r,tx,label,T::Secondary);
-                if(editing&&value.empty())c.PutCursor(r,valueX);
                 if(!value.empty()){
                     if(invalid)c.PutRgb(r,valueX,shown,warning);
                     else c.Put(r,valueX,shown,T::Secondary);
-                    if(editing){
-                        const auto pos=std::min(FieldCursor[index],value.size());
-                        const auto glyph=pos==0?0:pos-1;
-                        const int cell=i==2?GroupedDigitCell(shown,glyph):static_cast<int>(glyph);
-                        c.PutCursor(r,valueX+cell,shown.substr(static_cast<std::size_t>(cell),1),T::Primary);
-                    }
                 }
+                if(editing)c.PutCursor(r,valueX,shown,FieldCursor[index],i==2);
+                if(FieldCreating)c.Editor(r,valueX-1,rx+24,600+i,valueX,shown,i==2);
             }
         }else{
             ++tx; // Existing Field titles retain their one-cell inset.
@@ -461,7 +457,7 @@ void Interface::RenderFields(Canvas& c,Clock::time_point) {
             detail(y+2,tx,name.substr(0,16),Palette::Primary,true);
             detail(y+3,tx,shownCurrency,Palette::Secondary);
             detail(y+3,tx+static_cast<int>(shownCurrency.size())+1,amount,Palette::PrimaryInactive);
-            detail(y+4,tx,"Strings",Palette::Secondary);
+            if(!pending)detail(y+4,tx,"Strings",Palette::Secondary);
             detail(y+4,tx+8,strings,Palette::PrimaryInactive);
         }
     }

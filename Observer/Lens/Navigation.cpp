@@ -58,7 +58,7 @@ namespace Mowsie {
                 if(TraceOpen){MatrixLeave();TraceOpen=false;return;}
                 TraceOpen=true;MatrixLeave();
                 FieldMatrixLog.clear();
-                LastTraceReport=Clock::time_point::min();
+                NextTraceReport=Time::min();
             }
             return;
         }
@@ -89,13 +89,13 @@ namespace Mowsie {
                 if(!MeritMode){SetPortalCollection(group);PortalScope=group;Selection=219+group;}
             }else if(Selection==209&&SpawnAction()){
                 if(PortalWormNaming){PortalWormNaming=false;PortalWormTitle.clear();PortalTyping=false;Selection=209;return;}
-                PortalWormNaming=true;PortalWormTitle.clear();PortalWormCursor=0;WormNameError=false;
+                PortalWormNaming=true;PortalWormTitle.clear();PortalWormCursor=0;
                 Selection=205;PortalTyping=true;return;
             }else if(Selection==209){
                 HeaderFlashSelection=0;
                 if(const auto row=CopyTarget();row&&ClipboardCopy(*row->Object)){
                     HeaderFlashSelection=209;
-                    HeaderFlashUntil=Clock::now()+150ms;
+                    HeaderFlashUntil=Clock::now()+Flux<6>;
                     Note("Copied "+row->Name);
                 }
             }else if(Selection==208){
@@ -120,21 +120,9 @@ namespace Mowsie {
                         Selection=3000+PortalActivityFocus;ClampPortalActivity(CurrentTerminalHeight);
                     }
                 }
-            }else if(Selection==215 && PortalCollection==1){
-                const auto arc=CommittedArc();
-                if(!arc)return;
-                try{
-                    if(!KillWorm(*arc))return;
-                    SetPortalCollection(1);
-                    PortalScope=1;
-                    Selection=220;
-                }catch(const std::exception& error){
-                    SetPortalCollection(1);
-                    Note(error.what());
-                }
             }else if(Selection==215){
-                HeaderFlashSelection=Selection;HeaderFlashUntil=Clock::now()+150ms;
                 PurgeField(KnownFields[PortalActiveField].Address);
+                HeaderFlashSelection=Selection;HeaderFlashUntil=Clock::now()+Flux<6>;
             }else if(Selection==207){
                 if(PortalEconomicComposer())PortalTrySubmit();
             }else if(Selection==201||Selection==202){
@@ -196,7 +184,42 @@ namespace Mowsie {
     }
 
     void Interface::Key(std::string_view key) {
+        PortalMouseStart=std::string_view::npos;
         if(key=="quit") {DetachRequested=true;return;}
+        if(Tab==2&&InPage&&Selection==Charms::Toggle){
+            if(key=="enter"||key=="charms"){CharmHit(Charms::Toggle);return;}
+            if(key=="tab"||key=="shift-tab"){NavigatePortalTab(key=="shift-tab");return;}
+            if(key=="esc")Picker.Open=false;
+            if(key=="up"&&Picker.Open)Picker.Focus(true);
+            if(key=="right"||key=="left"||key=="esc"||key=="up"||key=="down")
+                FocusComposer(key=="right"&&PortalActionReady(207)?207:205);
+            return;
+        }
+        if(key=="charms"){
+            if(Tab==2&&InPage&&(Selection==205||Selection==207))CharmHit(Charms::Toggle);
+            return;
+        }
+        if(Picker.Open){
+            if(key=="esc"){Picker.Open=false;return;}
+            const bool up=key=="up"||key=="shift-up",down=key=="down"||key=="shift-down";
+            if(key=="tab"||key=="shift-tab"||(!Picker.Focused&&(up||down))){
+                if(Selection!=205)FocusComposer(205);
+                Picker.Focus(!Picker.Focused);
+                return;
+            }
+            if(Picker.Focused){
+                if(key=="left"||key=="right")Picker.Move(key=="right"?1:-1);
+                else if(up||down){
+                    const int lines=key.starts_with("shift-")?Picker.Rows:1;
+                    Picker.Vertical(up?-lines:lines);
+                }else if(key.size()==1&&key[0]>='0'&&key[0]<='8')
+                    Picker.Select(Emoji::Section(key[0]-'0'));
+                else if(key=="enter")InsertMessageGlyph(Emoji::Choice(Picker.Index).Text);
+                return; // Grid Enter inserts only. Never dispatch to Send or Salt.
+            }
+            // Runes and Salt retain their own normal input paths.
+            if(key=="enter")Picker.Open=false;
+        }
         if(TraceEditing){
             if(key=="enter")TraceEnter();
             else if(key=="esc"||key=="tab"||key=="shift-tab")TraceEditing=false;
@@ -251,11 +274,7 @@ namespace Mowsie {
         if(NameEditing){
             if(key=="esc"){NameEditing=false;Selection=210;return;}
             if(key=="enter"){CommitNameEdit();return;}
-            if(key=="left"&&NameCursor>0)--NameCursor;
-            else if(key=="right"&&NameCursor+1<StageName.size())++NameCursor;
-            else if(key=="backspace"||key=="delete")Toolbox::EraseHighlighted(StageName,NameCursor);
-            else if(key=="clear"){StageName.clear();NameCursor=0;}
-            else if(key.size()==1&&key[0]>=32&&key[0]<127)Toolbox::InsertAfterHighlighted(StageName,NameCursor,key,16);
+            Runes{StageName,NameCursor}.Key(key,16);
             return;
         }
         if(Tab==3&&InPage&&FieldCreating){
@@ -278,192 +297,48 @@ namespace Mowsie {
             if(PortalWormNaming&&Selection==205){
                 if(key=="esc"){PortalWormNaming=false;PortalWormTitle.clear();PortalTyping=false;Selection=209;return;}
                 if(key=="enter"){CommitSpawn();return;}
-                if(key=="up"||key=="shift-up"||key=="down"||key=="shift-down")return;
-                if(key=="left"){
-                    // Arrow keys remain *inside* the editable name. Enter or
-                    // Escape explicitly leaves it; reaching an edge does not.
-                    if(PortalWormCursor>0)--PortalWormCursor;
-                    return;
-                }
-                if(key=="right"){
-                    const auto length=PortalWormTitle.size();
-                    if(length>0&&PortalWormCursor+1<length)++PortalWormCursor;
-                    return;
-                }
-                if(key=="clear"){
-                    PortalWormTitle.clear();
-                    PortalWormCursor=0;WormNameError=false;return;
-                }
-                if(key=="backspace"||key=="delete"){
-                    Toolbox::EraseHighlighted(PortalWormTitle,PortalWormCursor);
-                    WormNameError=false;
-                    return;
-                }
-                if(key.size()==1&&key[0]>=32&&key[0]<127){
-                    if(PortalWormTitle.empty()){
-                        PortalWormTitle.assign(key);PortalWormCursor=0;
-                        WormNameError=false;
-                    }else if(Toolbox::InsertAfterHighlighted(
-                                 PortalWormTitle,PortalWormCursor,key,16)){
-                        WormNameError=false;
-                    }
-                    return;
-                }
+                Runes{PortalWormTitle,PortalWormCursor}.Key(key,16);
                 return;
             }
             if((Selection==205||Selection==207)&&!PortalActionReady(Selection)){Selection=204;PortalTyping=false;return;}
             const bool economic=PortalEconomicComposer();
-            // The 18-column Mass control edits directly when focused. There
-            // is no activation step, and only decimal digits or comma are
-            // accepted. Its text is stored as digits (no separators).
             if(economic&&Selection==207){
                 if(key=="enter"){PortalTrySubmit();return;}
-                if(key=="left"){
-                    if(PortalAmountCursor>0)--PortalAmountCursor;
-                    else{Selection=205;PortalTyping=true;PortalMemoCursor=PortalMemo.size();}
+                if(key=="left"&&!PortalAmountCursor){
+                    Selection=205;PortalTyping=true;PortalMemoCursor=PortalMemo.size();return;
+                }
+                const auto result=Runes{PortalAmount,PortalAmountCursor}.Amount(key);
+                if(result!=Runes::Result::Pass){
+                    if(key!="left"&&key!="right"&&key!=",")PortalAmountError=result!=Runes::Result::Handled;
                     return;
-                }
-                if(key=="right"){
-                    if(PortalAmountCursor<PortalAmount.size())++PortalAmountCursor;
-                    return;
-                }
-                if(key=="backspace"||key=="delete"){
-                    if(PortalAmountCursor>0){
-                        PortalAmount.erase(PortalAmountCursor-1,1);
-                        --PortalAmountCursor;
-                    }
-                    PortalAmountError=false;return;
-                }
-                if(key=="clear"){
-                    PortalAmount.clear();PortalAmountCursor=0;PortalAmountError=false;return;
-                }
-                if(key.size()==1&&(key[0]>='0'&&key[0]<='9')){
-                    if(PortalAmount.size()>=10){PortalAmountError=true;return;}
-                    std::string candidate=PortalAmount;
-                    candidate.insert(PortalAmountCursor,1,key[0]);
-                    // Check overflow with 64-bit scratch, without changing
-                    // the stored unsigned 4-byte economic Mass.
-                    std::uint64_t value=0;
-                    for(const char ch:candidate)value=value*10+static_cast<unsigned>(ch-'0');
-                    if(value>std::numeric_limits<std::uint32_t>::max()){
-                        PortalAmountError=true;return;
-                    }
-                    PortalAmount=std::move(candidate);++PortalAmountCursor;
-                    PortalAmountError=false;return;
-                }
-                if(key==",")return; // Formatting commas are not cursor stops.
-                if(key.size()==1&&key[0]>=32&&key[0]<127){
-                    PortalAmountError=true;return; // Ignore mistaken non-digits.
                 }
             }
-            // The Wormhole and Peers composer is directly editable whenever its
-            // region has focus, not only after an extra Enter. Never let an
-            // empty Backspace escape into the global navigation handler.
-            if((!economic||PortalComposeObject)&&Selection==205){
-                if(PortalComposeObject){
-                    // A prepared signed object is atomic, not editable text.
-                    if(key=="enter"){if(economic)PortalTrySubmit();else SubmitPortalInput();}
-                    else if(key=="backspace"||key=="clear"||key=="delete"){
-                        PortalComposeObject.reset();
-                        PortalText.clear();PortalTextCursor=0;
-                        PortalTyping=true;
-                    }else if(key=="left"){
-                        PortalTyping=false;
-                        Selection=PortalActionReady(212)?212:PortalLeftAction();
-                    }else if(key=="up"||key=="shift-up"||
-                             key=="down"||key=="shift-down"){
-                        PortalTyping=false;
-                        NavigateVertical(key=="down"||key=="shift-down");
-                    }else if(key=="esc")PortalTyping=false;
-                    return;
-                }
-                PortalTyping=true;
-                PortalTextCursor=std::min(PortalTextCursor,PortalText.size());
-                if(key=="left"){
-                    if(PortalTextCursor>0)--PortalTextCursor;
-                    else{
-                        PortalTyping=false;
-                        Selection=PortalActionReady(212)?212:PortalLeftAction();
-                    }
-                    return;
-                }
-                if(key=="right"){
-                    if(PortalTextCursor<PortalText.size())++PortalTextCursor;
-                    return;
-                }
+            if(Selection==205){
+                auto& text=economic?PortalMemo:PortalText;
+                auto& cursor=economic?PortalMemoCursor:PortalTextCursor;
                 if(key=="enter"){
-                    if(PortalCollection==1||(PortalCollection==0&&!PortalRecipientMode)){
-                        SubmitPortalInput();return;
-                    }
-                    PortalTyping=false;
-                    Selection=PortalActionReady(212)?212:PortalLeftAction();return;
-                }
-                if(key=="esc"){PortalTyping=false;return;}
-                if(key=="up"||key=="shift-up"||
-                   key=="down"||key=="shift-down"){
-                    PortalTyping=false;
-                    NavigateVertical(key=="down"||key=="shift-down");return;
-                }
-                if(key=="clear"){
-                    PortalText.clear();PortalTextCursor=0;return;
-                }
-                if(key=="backspace"||key=="delete"){
-                    if(PortalTextCursor>0){
-                        PortalText.erase(PortalTextCursor-1,1);
-                        --PortalTextCursor;
-                    }
+                    if(economic)PortalTrySubmit();else SubmitPortalInput();
                     return;
                 }
-                if(key.size()==1&&key[0]>=32&&key[0]<127){
-                    if(PortalText.size()<512){
-                        PortalText.insert(PortalTextCursor,key);
-                        ++PortalTextCursor;
-                    }
-                    return;
-                }
-                return;
-            }
-            if(PortalTyping&&economic&&Selection==205){
-                // Same insertion-point editor as Wormhole messages; only the
-                // 60-byte inline Tail limit and right-hand Mass field differ.
-                if(key=="right"){
-                    if(PortalMemoCursor<PortalMemo.size())++PortalMemoCursor;
-                    else if(PortalActionReady(207)){PortalTyping=false;Selection=207;PortalAmountCursor=PortalAmount.size();}
-                    return;
-                }
-                if(key=="left"){
-                    if(PortalMemoCursor>0)--PortalMemoCursor;
-                    else{PortalTyping=false;Selection=PortalActionReady(212)?212:PortalLeftAction();}
-                    return;
-                }
-                if(key=="enter"){PortalTrySubmit();return;}
                 if(key=="esc"){PortalTyping=false;return;}
                 if(key=="up"||key=="shift-up"||key=="down"||key=="shift-down"){
-                    PortalTyping=false;
-                    NavigateVertical(key=="down"||key=="shift-down");return;
+                    PortalTyping=false;NavigateVertical(key=="down"||key=="shift-down");return;
                 }
-                if(key=="clear"){PortalMemo.clear();PortalMemoCursor=0;return;}
-                if(key=="backspace"||key=="delete"){
-                    if(PortalMemoCursor>0){
-                        PortalMemo.erase(PortalMemoCursor-1,1);--PortalMemoCursor;
+                if(key=="left"&&(PortalComposeObject||!cursor)){
+                    PortalTyping=false;Selection=PortalActionReady(212)?212:PortalLeftAction();return;
+                }
+                if(economic&&key=="right"&&cursor==text.size()&&PortalActionReady(207)){
+                    PortalTyping=false;Selection=207;PortalAmountCursor=PortalAmount.size();return;
+                }
+                if(PortalComposeObject){
+                    // A prepared public card is atomic, not an editable byte string.
+                    if(key=="backspace"||key=="delete"||key=="clear"){
+                        PortalComposeObject.reset();text.clear();cursor=0;PortalTyping=true;
                     }
                     return;
                 }
-                if(key.size()==1&&key[0]>=32&&key[0]<127){
-                    if(PortalMemo.size()<Core::InlineTextBytes){
-                        PortalMemo.insert(PortalMemoCursor,key);++PortalMemoCursor;
-                    }
-                    return;
-                }
-                return;
-            }
-            if(economic&&Selection==205&&!PortalTyping&&key.size()==1&&
-               key[0]>=32&&key[0]<127){
-                // Direct typing works after Escape or a keyboard focus jump.
                 PortalTyping=true;
-                if(PortalMemo.size()<Core::InlineTextBytes){
-                    PortalMemo.insert(PortalMemoCursor,key);++PortalMemoCursor;
-                }
+                Runes{text,cursor}.Key(key,economic?Core::InlineTextBytes:512);
                 return;
             }
         }

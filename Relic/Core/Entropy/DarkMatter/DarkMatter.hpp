@@ -17,7 +17,7 @@ public:
     std::size_t Scry(const Singularity& incoming,const std::set<Key>& denied={});
     Singularity Finish();
 private:
-    // Preserve every innocent signed frontier; defer if Flux prevents reversal.
+    // Preserve every innocent signed frontier; defer if Base prevents reversal.
     void Unwind(const Quark& applied);
     Singularity Scratch;
 };

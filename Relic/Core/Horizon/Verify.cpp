@@ -23,7 +23,7 @@ void Quark::Verify() const {
         throw Fault(ErrorKind::Invalid,"noncanonical Gluon invitation Tail");
     if(Tail[0]==PrimeMarker && (Sender!=Recipient || Salt!=0))
         throw Fault(ErrorKind::Invalid,"Prime commitment requires zero self-Quark");
-    if(DeriveChild(FieldAddress,Sender,Recipient,Salt,Parent,Tail,Flux,Cusp)!=Child)
+    if(DeriveChild(FieldAddress,Sender,Recipient,Salt,Parent,Tail,Base,Cusp)!=Child)
         throw Fault(ErrorKind::Invalid,"Quark child mismatch");
     Core::Verify(Sender,Authorization(FieldAddress,Sender,WitnessParent(),Child,Salt,Prefix(Recipient)),SignBytes);
 }

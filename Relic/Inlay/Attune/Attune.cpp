@@ -4,7 +4,6 @@
 #include "Relic/Shell/Prism/Prism.hpp"
 #include <iostream>
 #include <sstream>
-#include <iomanip>
 #include <cctype>
 
 namespace Relic {
@@ -44,8 +43,9 @@ std::vector<Core::Key> Attune::Interests() const {
     std::vector<Core::Key> arcs;
     for (const auto& [arc,facet]:Geometry.Facets) {
         if (facet.Flag==Mode::Blocked || (facet.Flag!=Mode::Retained && facet.Type.Particles.empty())) continue;
-        if (!Custody.OwnsKey(arc) && !Geometry.HasWorm(arc) && Geometry.Classification(arc)!=FacetKind::Scribe)
-            arcs.push_back(arc);
+        if(Custody.OwnsKey(arc) || Geometry.Classification(arc)==FacetKind::Scribe)continue;
+        if(Geometry.HasWorm(arc) && (!Portable() || Geometry.FindWorm(arc)))continue;
+        arcs.push_back(arc);
     }
     return arcs; // Facets already orders each Arc exactly once.
 }
@@ -81,9 +81,10 @@ void Attune::ServiceInterests(Time now){
     for(const auto& arc:forgotten)WireFocus.ForgetSlots(arc);
     if(!forgotten.empty())SaveGeometry();
     for(const auto& field:Geometry.FieldArcs()){
-        if(!Geometry.Contains(field) || Geometry.Dissolved(field,now)){
+        if(!Geometry.Contains(field)){
             if(!FieldPath.empty())std::filesystem::remove(FieldPath/(Core::Hex(field)+".singularity"));
             Geometry.ForgetField(field);
+            if(Portable())Custody.Dirty();
             WireFocus.Reopen(field);
         }
     }
@@ -140,8 +141,6 @@ void Attune::RememberField(Core::Hash address,bool acquire){
     }
 }
 
-void Attune::ExpireMemory(){ServiceInterests();}
-
 void Attune::PollNetwork(const ViewEvents& view) {
     if(!Udp)return;
     const auto note=[&](std::string text){if(view.Note)view.Note(std::move(text));};
@@ -177,7 +176,7 @@ void Attune::Deliver(const ViewEvents& view, const EvidenceEvent& observed, cons
     if (observed.Type != EvidenceEvent::Kind::Economic || !observed.EconomicOutcome) return;
 
     const auto& outcome = *observed.EconomicOutcome;
-    // Preserve the same save-before-projection boundary for intact and repaired evidence.
+    // Covet already committed any local Continuum; large Glyphs wait for Flux 3.
     if (outcome.Recordable() && observed.EconomicField && Geometry.HasField(*observed.EconomicField)) {
         try {
             SaveSingularity(*observed.EconomicField);
@@ -199,30 +198,38 @@ void Attune::Deliver(const ViewEvents& view, const EvidenceEvent& observed, cons
 }
 
 void Attune::Service(Time now,const ViewEvents& view){
-    if(now>=NextDirectory){
-        NextDirectory=now+std::chrono::microseconds(6553600);
-        if(Geometry.DirectoryChanged && Recite())Geometry.DirectoryChanged=false;
+    if(now>=Geometry.DirectoryDue)Geometry.DirectoryDue=Recite()?Time::max():now+DirectoryWindow;
+    // Flux 3 starts at the first unsaved observation. No periodic writes while idle.
+    const bool due=Custody.Indexed ? Custody.ContentsChanged && now>=Custody.DirtySince+GlyphWindow
+                                   : Portable() && Custody.ContentsChanged && Hex::Due(NextSnapshot,now,SnapshotWindow);
+    if(due){
+        try{SaveGlyph();}
+        catch(const std::exception& e){
+            Custody.DirtySince=now;
+            if(view.Note)view.Note(e.what());else std::cerr<<"Glyph: "<<e.what()<<'\n';
+        }
     }
-    if(now>=NextMemorySweep){
-        NextMemorySweep=now+Relic::Focus::AssemblyLifetime;
-        if(view.BeforeExpiry)view.BeforeExpiry();
+    if(Hex::Due(NextMemorySweep,now,Focus::AssemblyLifetime)){
         try{ServiceInterests(now);}catch(const std::exception& e){if(view.Note)view.Note(e.what());}
-        if(view.AfterExpiry)view.AfterExpiry();
     }
-    if(Udp && now>=NextHeartbeat){
-        NextHeartbeat=now+Prism::Reachability;
+    if(Udp && Hex::Due(NextHeartbeat,now,Prism::Reachability)){
         try{Udp->Announce();}catch(const std::exception& ex){if(view.Note)view.Note(ex.what());}
     }
     if(Udp){
         std::erase_if(WormHeartbeats,[&](const auto& entry){return !Geometry.HasWorm(entry.first) || Geometry.Blocked(entry.first);});
         for(const auto& arc:Geometry.Worms())if(!Geometry.Blocked(arc) && now>=WormHeartbeats[arc]){
-            WormHeartbeats[arc]=now+Hex::RandomDelay(Refract::RefreshMin,Refract::RefreshMax);
+            WormHeartbeats[arc]=now+Hex::RandomFlux(Refract::RefreshMin,Refract::RefreshMax);
             try{if(const auto* head=Geometry.FindWorm(arc))Udp->Publish(*head);else Udp->Publish(Geometry.Snapshot(arc));}catch(const std::exception& ex){if(view.Note)view.Note(ex.what());}
         }
     }
     if(Udp)Udp->Align();else {const auto capacity=Geometry.SetCapacity();WireFocus.ResizeSet(capacity);Geometry.RefreshSet();}
     for(const auto& field:WireFocus.TakeExpired(&Geometry.Core))
-        if(view.Diagnostic)view.Diagnostic("RX BUCKET TIMEOUT  "+Core::Hex(field).substr(0,12)+"  655ms");
+        if(view.Diagnostic){
+            std::ostringstream label;
+            label<<"RX BUCKET TIMEOUT  "<<Core::Hex(field).substr(0,12)<<"  "
+                 <<std::chrono::duration<double,std::milli>(Focus::AssemblyLifetime).count()<<"ms";
+            view.Diagnostic(label.str());
+        }
     Recover(view);
 }
 void Attune::RefreshHeartbeat(bool announce){
@@ -241,7 +248,7 @@ Core::Outcome Attune::Submit(const Relic::LocalQuarkIntent& intent){
     if(!event.EconomicOutcome)throw std::runtime_error(event.Reason.empty()?"local evidence refused":event.Reason);
     auto outcome=std::move(*event.EconomicOutcome);
     if(outcome.Progressed()){
-        // Never publish a spend whose admitted position could not be saved.
+        // Invoke now guards the signed transition; legacy stores still save synchronously.
         try{SaveSingularity(intent.Field);}
         catch(const std::exception& e){throw std::runtime_error(std::string("Local Quark admitted but NOT projected; storage failed: ")+e.what());}
         if(Udp)Project(*Udp,outcome);

@@ -62,8 +62,8 @@ bool DarkMatter::Revoke(const Quark& applied,const CompactAntiMatter& proof) {
     Scratch.Strings.erase(applied.Sender);
     Scratch.Annihilations.insert_or_assign(applied.Sender,proof);
     const auto* recipient=Scratch.Latest(applied.Recipient);
-    if(recipient && recipient->Flux>Scratch.Balance(applied.Recipient) &&
-       !Scratch.AccountsDeficit(applied.Recipient,recipient->Flux-Scratch.Balance(applied.Recipient)))
+    if(recipient && recipient->Base>Scratch.Balance(applied.Recipient) &&
+       !Scratch.AccountsDeficit(applied.Recipient,recipient->Base-Scratch.Balance(applied.Recipient)))
         throw Fault(ErrorKind::Deferred,"Unwind deficit has no unambiguous portable witness");
     return true;
 }

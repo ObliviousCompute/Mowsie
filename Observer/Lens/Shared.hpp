@@ -1,5 +1,6 @@
 #pragma once
 #include "Observer/Lens/TerminalOutput.hpp"
+#include "Observer/Lens/Runes/Runes.hpp"
 // Terminal UI, palette, settings and rendering primitives.
 #include "Relic/Shell/Refract/Refract.hpp"
 #include "Relic/Inlay/Hex/Hex.hpp"
@@ -44,8 +45,18 @@
 #include <vector>
 
 namespace Mowsie {
-using Clock=std::chrono::steady_clock;
-using namespace std::chrono_literals;
+using Relic::Hex::Clock;
+using Relic::Hex::Flux;
+using Relic::Hex::FluxSeconds;
+// Do not quantize sub-millisecond deadlines to poll()'s integer milliseconds.
+inline int WaitUntil(pollfd* fds,nfds_t size,Clock::time_point deadline){
+    const auto left=std::max(Clock::duration::zero(),deadline-Clock::now());
+    const auto seconds=std::chrono::duration_cast<std::chrono::seconds>(left);
+    const timespec wait{static_cast<time_t>(seconds.count()),
+        static_cast<long>(std::chrono::duration_cast<std::chrono::nanoseconds>(left-seconds).count())};
+    return ::ppoll(fds,size,&wait,nullptr);
+}
+
 constexpr int MinimumWidth=80,MinimumHeight=24;
 #include "Observer/Lens/Colors/Colors.hpp"
 #include "Observer/Photons/Photons.hpp"
@@ -98,9 +109,8 @@ inline void ApplyComputePolicy(const Config& config,Relic::Prism& prism,
 inline std::filesystem::path ConfigFile() {
     const auto home=Relic::ProfileHome();return home.empty()?home:home/"Dex.conf";
 }
-inline void Load(Config& cfg,const std::filesystem::path& file) {
-    if(file.empty())return;
-    std::ifstream in(file);std::string line;
+inline void ReadConfig(Config& cfg,std::istream& in) {
+    std::string line;
     while(std::getline(in,line)) {
         std::istringstream stream(line);
         std::string key;
@@ -123,16 +133,23 @@ inline void Load(Config& cfg,const std::filesystem::path& file) {
         else if(key=="port" && value>0 && value<=65535)cfg.Port=static_cast<std::uint16_t>(value);
     }
 }
+inline void Load(Config& cfg,const std::filesystem::path& file) {
+    if(file.empty())return;
+    std::ifstream in(file);ReadConfig(cfg,in);
+}
 inline void Load(Config& cfg) {Load(cfg,ConfigFile());}
-inline void Save(const Config& cfg) {
-    const auto file=ConfigFile();if(file.empty())return;
+inline std::string ConfigText(const Config& cfg) {
     std::ostringstream out;
     out<<"origins "<<cfg.Origins<<"\nshards "<<cfg.Shards<<"\nscribe "<<int(cfg.Scribe)
        <<"\ndust "<<cfg.Dust<<"\ntails "<<cfg.Tails<<"\nrelayBytesPerSecond "<<cfg.RelayBytesPerSecond
        <<"\nmowsie_name "<<std::quoted(cfg.MowsieName)
        <<"\nport "<<cfg.Port
        <<'\n';
-    (void)Relic::Verse(file,out.str(),false);
+    return out.str();
+}
+inline void Save(const Config& cfg) {
+    const auto file=ConfigFile();if(file.empty())return;
+    (void)Relic::Verse(file,ConfigText(cfg),false);
 }
 #include "Observer/Lens/Canvas/Canvas.hpp"
 } // namespace Mowsie

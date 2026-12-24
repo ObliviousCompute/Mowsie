@@ -101,27 +101,52 @@ Key PasswordKey(std::string_view password,std::span<const Byte,16> salt);
 }
 
 namespace Relic::Hex {
-// Common UTC origin, not a synchronized execution clock.
+// UTC for wire coordinates; monotonic time for local deadlines.
+using Clock=std::chrono::steady_clock;
+using Wall=std::chrono::system_clock;
 inline constexpr auto BigBang=std::chrono::sys_days{std::chrono::year{2025}/11/21};
 inline constexpr std::uint32_t EpochSeconds=1u<<16;
-inline constexpr auto Epoch=std::chrono::seconds(EpochSeconds);
-inline constexpr auto WormLifetime=Epoch;
-constexpr std::uint16_t EpochIndex(std::uint32_t tick){return static_cast<std::uint16_t>(tick>>16);}
-inline std::uint32_t TickAt(std::chrono::system_clock::time_point now){
-    const auto delta=std::chrono::duration_cast<std::chrono::seconds>(now-BigBang).count();
-    if(now<BigBang || static_cast<std::uint64_t>(delta)>UINT32_MAX)
+inline constexpr auto Epoch=std::chrono::seconds(EpochSeconds), FullEpoch=Epoch*EpochSeconds, WormLifetime=Epoch;
+static_assert(FullEpoch.count()==(std::int64_t{1}<<32));
+
+// Epoch / 10^N, stopping before a step would lose nanosecond precision.
+template<unsigned N> requires (N<=9) inline constexpr std::chrono::nanoseconds Flux=Flux<N-1>/10;
+template<> inline constexpr std::chrono::nanoseconds Flux<0> = Epoch;
+template<unsigned N> inline constexpr double FluxSeconds=std::chrono::duration<double>(Flux<N>).count();
+
+constexpr std::uint16_t EpochIndex(std::uint32_t tick){return static_cast<std::uint16_t>(tick/EpochSeconds);}
+constexpr bool InEpoch(std::uint16_t birth,Wall::time_point now){
+    return now>=BigBang+Epoch*birth && now<BigBang+std::min(FullEpoch,Epoch*(birth+2));
+}
+constexpr std::chrono::seconds Remaining(std::uint32_t born,std::uint16_t age,Wall::time_point now){
+    using namespace std::chrono;
+    if(!InEpoch(EpochIndex(born),now))return {};
+    const auto end=BigBang+std::min(FullEpoch,seconds(born)+WormLifetime);
+    return std::clamp(ceil<seconds>(end-now),seconds::zero(),seconds(UINT16_MAX-age));
+}
+inline std::uint32_t TickAt(Wall::time_point now){
+    const auto delta=std::chrono::floor<std::chrono::seconds>(now)-BigBang;
+    if(delta<delta.zero() || delta>=FullEpoch)
         throw Core::Fault(Core::ErrorKind::Overflow,"four-byte UTC tick outside wire epoch range");
-    return static_cast<std::uint32_t>(delta);
+    return static_cast<std::uint32_t>(delta.count());
 }
-inline std::chrono::microseconds RandomDelay(std::chrono::microseconds low,std::chrono::microseconds high){
+inline bool Due(Clock::time_point& next,Clock::time_point now,Clock::duration interval){
+    if(now<next)return false;
+    next=now+interval;
+    return true;
+}
+template<class Duration> inline Duration RandomFlux(Duration low,Duration high){
     static thread_local std::mt19937 random(std::random_device{}());
-    return std::chrono::microseconds(std::uniform_int_distribution<std::int64_t>(low.count(),high.count())(random));
+    return std::bernoulli_distribution{}(random)?low:high;
 }
+// Pre-0.4.5 source compatibility: one clock, not another interval table.
+template<unsigned N> inline constexpr auto Step=Flux<N>;
+template<class Duration> inline Duration RandomStep(Duration a,Duration b){return RandomFlux(a,b);}
 }
 // Preserve Core's established call surface; implementation lives in Inlay.
 namespace Core {
 inline constexpr auto TickEpoch=Relic::Hex::BigBang;
-inline std::uint32_t NowTick(){return Relic::Hex::TickAt(std::chrono::system_clock::now());}
+inline std::uint32_t NowTick(){return Relic::Hex::TickAt(Relic::Hex::Wall::now());}
 }
 namespace Relic::Hex::BIP39 {
 using Entropy=std::array<Core::Byte,16>;

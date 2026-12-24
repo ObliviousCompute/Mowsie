@@ -52,8 +52,8 @@ void Singularity::ValidateEconomic() const {
         if(!entry.Receipt && entry.Salt==0 && !IsBirthState(key))
             throw Fault(ErrorKind::Invalid,"invalid unsigned zero String");
         entry.ValidateEconomic(FieldDefinition.FieldAddress);
-        if(entry.Receipt && entry.Receipt->Flux>entry.Salt) {
-            const auto deficit=entry.Receipt->Flux-entry.Salt;
+        if(entry.Receipt && entry.Receipt->Base>entry.Salt) {
+            const auto deficit=entry.Receipt->Base-entry.Salt;
             deficits+=deficit;
             if(deficits>Escrow || !AccountsDeficit(key,deficit))
                 throw Fault(ErrorKind::Invalid,"Salt deficit lacks unambiguous AntiMatter accounting");

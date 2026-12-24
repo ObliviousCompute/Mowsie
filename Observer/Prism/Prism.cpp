@@ -52,10 +52,16 @@ namespace Mowsie {
             if(kind==Relic::FacetKind::Unknown||(kind==Relic::FacetKind::Worm&&!Geometry.HasWorm(key)))continue;
             const auto shared=kind==Relic::FacetKind::Worm?std::optional<Relic::SharedObject>{}:
                 Relic::FacetReference(key,label,kind==Relic::FacetKind::Field?Relic::SharedKind::Field:Relic::SharedKind::Mowsie);
-            rows.push_back({label,static_cast<int>(kind),shared,Geometry.Blocked(key),key});
+            const auto state=Geometry.State(key);
+            rows.push_back({label,static_cast<int>(kind),shared,state==Relic::Mode::Blocked,key,state==Relic::Mode::Transient});
         }
         std::stable_sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){
             if(a.Group!=b.Group)return DexGroup(a.Group)<DexGroup(b.Group);
+            // Only people have pin tiers. The local identity is inserted first below.
+            if(a.Group==1||a.Group==2){
+                if(a.Blocked!=b.Blocked)return !a.Blocked;
+                if(a.Transient!=b.Transient)return !a.Transient;
+            }
             if(a.Name!=b.Name)return a.Name<b.Name;
             return a.Key<b.Key;
         });
@@ -82,8 +88,7 @@ namespace Mowsie {
     }
     std::optional<Core::Key> Interface::CommittedArc() const {
         if(PortalActiveField>=0&&PortalActiveField<PortalFieldCount())return KnownFields[PortalActiveField].Address;
-        const auto records=Geometry.Records();
-        if(PortalActiveWorm>0&&PortalActiveWorm<=static_cast<int>(records.size()))return records[PortalActiveWorm-1].Address;
+        if(auto arc=WormKey(PortalActiveWorm))return arc;
         return PortalIdentity;
     }
     std::optional<Interface::DexRow> Interface::PreviewCatalogRow() const {
@@ -130,15 +135,17 @@ namespace Mowsie {
     }
     void Interface::ActivateCatalogRow(bool composer){
         const auto rows=RosterRows();if(WormFocus<0||WormFocus>=static_cast<int>(rows.size()))return;
-        const auto row=rows[WormFocus];if(!row.Key||row.Blocked)return;
+        const auto row=rows[WormFocus];if(!row.Key)return;
         if(Custody.OwnsKey(*row.Key)){SetPortalCollection(0);RenewPortalContext();return;}
         CommitPortalArc(*row.Key,composer);
     }
     void Interface::CommitPortalArc(const Core::Key& key,bool composer,bool center){
         const auto rows=DexRows();const auto row=std::ranges::find(rows,std::optional<Core::Key>(key),&DexRow::Key);
-        if(row==rows.end()||row->Blocked)return;
+        if(row==rows.end())return;
         const int kind=GroupCollection[DexGroup(row->Group)];
-        if(kind==2&&!Geometry.HasField(key)){
+        if(kind==2&&Geometry.ContinuumPending(key))ShowRememberedField(key);
+        else if(kind==2&&!Geometry.HasField(key)){
+            if(row->Blocked)return;
             try{
                 if(Geometry.AwaitingReplacement(key)){if(Udp)Udp->Request(std::span<const Core::Key>(&key,1));}
                 else RequestField(key);
@@ -156,8 +163,9 @@ namespace Mowsie {
             else PortalIdentity=key;
         }
         PortalTailPreview=0;PortalPreviewKey.reset();
-        PositionPortalContext(center);RenewPortalContext();
-        Selection=composer&&kind<3?205:204;PortalTyping=Selection==205;
+        PositionPortalContext(center);
+        if(!row->Blocked)RenewPortalContext();
+        Selection=composer&&kind<3&&!row->Blocked&&CanCompose()?205:204;PortalTyping=Selection==205;
         PortalTextCursor=PortalText.size();PortalMemoCursor=PortalMemo.size();
     }
 
@@ -281,6 +289,27 @@ namespace Mowsie {
         return PortalActiveWorm>0&&PortalActiveWorm<=static_cast<int>(records.size())&&
             !Geometry.Blocked(records[static_cast<std::size_t>(PortalActiveWorm-1)].Address);
     }
+    // Preview does not change the committed destination. Only the editor
+    // itself can dismiss preview; Paste, Send, Scale and Purge stay gated.
+    bool Interface::CanCompose() const {
+        if(MeritMode)return false;
+        if(PortalWormNaming||PortalCollection==0)return true;
+        if(PortalCollection==1)return WormPasteReady();
+        return PortalCollection==2&&PortalActiveField>=0&&PortalActiveField<PortalFieldCount()&&
+               !Geometry.Blocked(KnownFields[PortalActiveField].Address)&&
+               !Geometry.ContinuumPending(KnownFields[PortalActiveField].Address);
+    }
+    void Interface::FocusComposer(int id){
+        if(!CanCompose()||(id==207&&!PortalEconomicComposer()))return;
+        InPage=true;Selection=id;PortalTyping=id==205;
+        if(PortalWormNaming)return;
+        PortalWormPicking=false;PortalRecipientMode=false;
+        PortalMouseTail=0;PortalTailPreview=0;PortalPreviewKey.reset();
+        ClipboardNotice.clear();
+        if(CommittedArc())PositionPortalContext();
+        else WormFocus=WormScroll=0;
+        // No SetPortalCollection/AlignPortal: preserve draft, target and cursor.
+    }
     bool Interface::PortalActionReady(int id) const {
         const bool spawn=SpawnAction();
         const bool naming=spawn&&PortalWormNaming;
@@ -289,19 +318,14 @@ namespace Mowsie {
         if(id==205&&naming)return true;
         if(id==212&&naming)return !PortalWormTitle.empty();
         if(id==210)return RootAligned()&&!PortalTitlePreview();
-        if(id==215 && PortalCollection==1)
-            return !PortalTitlePreview() && !PortalRecipientMode && !WormPicker() && WormPasteReady();
         if(id==215)return PortalCollection==2&&PortalActiveField>=0&&PortalActiveField<PortalFieldCount()&&!PortalTitlePreview()&&!Geometry.Blocked(KnownFields[PortalActiveField].Address);
         if((MeritMode||PortalTitlePreview())&&(id==201||id==202||id==205||id==207||id==208||id==212))return false;
         switch(id){
             case 201:return PortalCollection==1&&WormPasteReady();
             case 202:return PortalCollection==1&&WormPasteReady();
-            case 205:return PortalCollection==0||(PortalCollection==1&&WormPasteReady())||(PortalCollection==2&&PortalActionReady(208));
+            case 205:return CanCompose();
             case 212:return PortalActionReady(205);
-            case 208:if(PortalCollection!=2)return false;
-                [[fallthrough]];
-            case 207:return PortalActiveField>=0&&PortalActiveField<PortalFieldCount()&&
-                !Geometry.Blocked(KnownFields[static_cast<std::size_t>(PortalActiveField)].Address);
+            case 208:case 207:return PortalEconomicComposer()&&CanCompose();
             default:return true;
         }
     }
@@ -394,7 +418,6 @@ namespace Mowsie {
     }
 
     void Interface::RejectUnnamedWorm(){
-        WormNameError=true;WormNameErrorUntil=Clock::now()+1600ms;
         Note("Name the Worm before Scale");
     }
 
@@ -479,6 +502,7 @@ namespace Mowsie {
 
 
     void Interface::ActivateWormEvent(int index){
+        if(!WormPasteReady())return;
         if(const auto event=WormTailAt(index);event && event->PublicObject)ImportSharedObject(*event->PublicObject);
     }
 
@@ -492,7 +516,9 @@ namespace Mowsie {
         if(index<0||index>=PortalFieldCount())return {};
         if(index<static_cast<int>(KnownFields.size())){
             const auto& address=KnownFields[static_cast<std::size_t>(index)].Address;
-            return Geometry.Describe(address).Name;
+            if(Geometry.HasField(address))return Geometry.Describe(address).Name;
+            if(const auto* label=Geometry.NameFor(address))return *label;
+            return "Field";
         }
         return {};
     }
@@ -502,6 +528,7 @@ namespace Mowsie {
         if(index<0||index>=PortalFieldCount())return {};
         if(index<static_cast<int>(KnownFields.size())){
             const auto& address=KnownFields[static_cast<std::size_t>(index)].Address;
+            if(Geometry.ContinuumPending(address))return {};
             return Geometry.Describe(address).Currency;
         }
         return {};
@@ -512,6 +539,7 @@ namespace Mowsie {
         if(index<0||index>=PortalFieldCount())return {};
         if(index<static_cast<int>(KnownFields.size())){
             const auto& address=KnownFields[static_cast<std::size_t>(index)].Address;
+            if(Geometry.ContinuumPending(address))return "Sync pending";
             return Decimal(Geometry.Describe(address).Held);
         }
         return std::string("--");
@@ -526,6 +554,19 @@ namespace Mowsie {
     int Interface::WormVisible(int height) const {return std::max(1,height-11);}
 
 
+    std::optional<Core::Key> Interface::TailAuthor(const Relic::Prism::Tail& tail) const {
+        if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence))return q->Sender;
+        if(const auto* p=std::get_if<Core::CompactAntiMatter>(&tail.Evidence))return p->Sender;
+        // A Worm prefix is a presentation hint only. Do not mute on ambiguity.
+        const auto& prefix=std::get<Relic::WormMessage>(tail.Evidence).SenderPrefix;
+        std::optional<Core::Key> author;
+        for(const auto& [key,name]:Geometry.Named())if(std::equal(prefix.begin(),prefix.end(),key.begin())){
+            if(author&&*author!=key)return {};
+            author=key;
+        }
+        return author;
+    }
+
     std::vector<Relic::Prism::Tail> Interface::TailRows() const {
         std::vector<Relic::Prism::Tail> rows;const auto& tails=Geometry.Tails();
         const auto own=Custody.PublicArc();
@@ -533,18 +574,10 @@ namespace Mowsie {
         const auto identity=PreviewIdentity();
         for(std::size_t i=0;i<tails.size();++i){
             const auto& tail=tails[i];
-            if(Geometry.Blocked(tail.Arc))continue;
             if(collection==1&&!std::holds_alternative<Relic::WormMessage>(tail.Evidence))continue;
             else if(collection==2&&std::holds_alternative<Relic::WormMessage>(tail.Evidence))continue;
             if(collection>=3){
-                std::optional<Core::Key> author;
-                if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence))author=q->Sender;
-                else if(const auto* p=std::get_if<Core::CompactAntiMatter>(&tail.Evidence))author=p->Sender;
-                else if(const auto* m=std::get_if<Relic::WormMessage>(&tail.Evidence)){
-                    for(const auto& [key,name]:Geometry.Named())if(std::equal(m->SenderPrefix.begin(),m->SenderPrefix.end(),key.begin())){
-                        if(author&&*author!=key){author.reset();break;}author=key;
-                    }
-                }
+                const auto author=TailAuthor(tail);
                 if(!author|| (identity&&*identity!=*author) ||
                     DexGroup(static_cast<int>(Geometry.Classification(*author)))!=CollectionGroup(collection))continue;
             }
@@ -587,8 +620,7 @@ namespace Mowsie {
     // All Tails, or the current Arc-filtered view.
     std::vector<Relic::Prism::Tail> Interface::ManagedTailRows() const {
         if(const auto row=PreviewCatalogRow();row&&row->Key){
-            if(row->Group==3){const auto records=Geometry.Records();const auto at=std::ranges::find(records,*row->Key,&WormRecord::Address);
-                if(at!=records.end())return WormTailRows(static_cast<int>(at-records.begin())+1);}
+            if(row->Group==3)if(int worm=WormRow(*row->Key);worm>0)return WormTailRows(worm);
             if(row->Group==4){const auto at=std::ranges::find(KnownFields,*row->Key,&CreatedField::Address);
                 if(at!=KnownFields.end())return FieldTailRows(static_cast<int>(at-KnownFields.begin()));}
         }
@@ -687,10 +719,18 @@ namespace Mowsie {
     }
 
 
+    std::optional<Core::Key> Interface::WormKey(int row) const {
+        if(row<1 || static_cast<std::size_t>(row)>Geometry.WormCount())return {};
+        return Geometry.Worms()[row-1];
+    }
+    int Interface::WormRow(const Core::Key& key) const {
+        const auto keys=Geometry.Worms();
+        const auto at=std::ranges::find(keys,key);
+        return at==keys.end()?-1:static_cast<int>(at-keys.begin())+1;
+    }
     std::string Interface::PortalWormClock(int worm) const {
-        const auto records=Geometry.Records();
-        if(worm<=0 || worm>static_cast<int>(records.size()))return "00:00:00";
-        const auto* channel=Geometry.ScaleFor(records[static_cast<std::size_t>(worm-1)].Address);
+        const auto arc=WormKey(worm);
+        const auto* channel=arc?Geometry.ScaleFor(*arc):nullptr;
         const auto seconds=channel?static_cast<int>(channel->Remaining().count()):0;
         char clock[16];std::snprintf(clock,sizeof(clock),"%02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60);
         return clock;
@@ -698,6 +738,7 @@ namespace Mowsie {
 
 
     void Interface::ClearPortalDraft(){
+        Picker.Open=false;
         ClipboardNotice.clear();
         PortalComposeObject.reset();PortalText.clear();PortalTextCursor=0;PortalTyping=false;
         PortalRecipient.clear();PortalRecipientKey.reset();PortalAmount.clear();PortalMemo.clear();
@@ -712,6 +753,7 @@ namespace Mowsie {
 
     void Interface::OpenPortalActivity(int index){
         if(PortalActiveField>=0&&!CatalogPreview()){
+            if(!CanCompose())return;
             const auto rows=FieldTailRows(PortalActiveField);
             if(index>=0&&index<static_cast<int>(rows.size()))
                 if(const auto* q=std::get_if<Core::Quark>(&rows[index].Evidence))
@@ -799,7 +841,7 @@ namespace Mowsie {
 
     void Interface::ClipboardFeedback(std::string message){
         ClipboardNotice=std::move(message);
-        ClipboardNoticeUntil=Clock::now()+2s;
+        ClipboardNoticeUntil=Clock::now()+Flux<5>;
     }
 
     void Interface::PastePortalInput(){
@@ -829,12 +871,10 @@ namespace Mowsie {
             draft.clear();cursor=0;
         }else{
             const auto limit=economic?Core::InlineTextBytes:512u;
-            if(text.size()+draft.size()>limit){
+            if(!Runes{draft,cursor}.Insert(text,limit)){
                 ClipboardFeedback("Paste exceeds "+std::to_string(limit)+" bytes");return;
             }
             PortalComposeObject.reset();
-            cursor=std::min(cursor,draft.size());
-            draft.insert(cursor,text);cursor+=text.size();
         }
         ClipboardNotice.clear();
         if(PortalCollection==1){PortalWormPicking=false;PositionPortalContext();}
@@ -918,14 +958,18 @@ void Interface::RenderPortal(Canvas& c) {
                     const bool own=row.Key&&Custody.OwnsKey(*row.Key);
                     const bool active=!MeritMode&&arc&&row.Key==arc;
                     entries.push_back({row.Name,PortalScope?0:DexGroup(row.Group),
-                        row.Blocked,row.Group==2,MeritMode,
-                        InPage&&Selection==100+static_cast<int>(entries.size()),
-                        !own&&row.Key&&Geometry.State(*row.Key)==Relic::Mode::Transient,
-                        false,own,active,active});
+                        row.Blocked,MeritMode,InPage&&Selection==100+static_cast<int>(entries.size()),
+                        row.Transient,own,active});
+                    if(row.Group==2&&row.Key)entries.back().ScribeHue=row.Key->front();
                 }
             }else{
                 sections={{"Mowsies"},{"Scribes"}};
-                for(const auto& peer:InviteChoices())entries.push_back({peer.Name,peer.IsCore?1:0,peer.Blocked,peer.IsCore,false,InPage&&Selection==100+static_cast<int>(entries.size())});
+                for(const auto& peer:InviteChoices()){
+                    const bool transient=peer.Recipient&&Geometry.State(*peer.Recipient)==Relic::Mode::Transient;
+                    entries.push_back({peer.Name,peer.IsCore?1:0,peer.Blocked,false,
+                        InPage&&Selection==100+static_cast<int>(entries.size()),transient,peer.IsOwn});
+                    if(peer.IsCore&&peer.Recipient)entries.back().ScribeHue=peer.Recipient->front();
+                }
             }
             List::Draw(c,entries,sections,8,listBottom-1,WormScroll,100,InPage?Selection:0);
             const int actionId=PortalLeftAction();
@@ -937,24 +981,25 @@ void Interface::RenderPortal(Canvas& c) {
                 actionId!=209||SpawnAction()||(HeaderFlashSelection==209&&Clock::now()<HeaderFlashUntil));
             if(!enabled&&InPage&&Selection==actionId)c.PutBold(footer-1,left+(right-left+1-Window::Cells(label))/2,label,Palette::SecondaryInactive);
             c.Target(left,footer-2,right,footer,actionId,true);
-            const int actionLeft=c.Width-8;
             const bool alias=PortalActionReady(210);
-            const bool fieldAction=PortalCollection==2&&PortalActiveField>=0;
-            const bool wormAction=PortalCollection==1&&PortalActiveWorm>0&&!PortalTitlePreview();
-            const int headerEnd=alias||fieldAction||wormAction?actionLeft-1:c.Width;
+            const bool titlePreview=PortalTitlePreview();
+            const bool fieldAction=PortalCollection==2&&PortalActiveField>=0&&!titlePreview;
+            const int actionLeft=c.Width-8;
+            const auto visibleRow=PreviewCatalogRow();
+            const auto visibleArc=visibleRow?visibleRow->Key:CatalogPreview()?std::nullopt:CommittedArc();
+            const bool muted=visibleArc&&Geometry.Blocked(*visibleArc);
+            const int headerEnd=alias||fieldAction?actionLeft-1:c.Width;
             const int nameX=workLeft+2;
             int previewField=-1,previewWorm=-1;
             // Catalog selection previews a known workspace without committing it.
-            if(const auto row=PreviewCatalogRow();row&&row->Key){
-                if(row->Group==3){const auto records=Geometry.Records();const auto at=std::ranges::find(records,*row->Key,&WormRecord::Address);
-                    if(at!=records.end())previewWorm=static_cast<int>(at-records.begin())+1;
-                }else if(row->Group==4){for(int i=0;i<PortalFieldCount();++i)if(KnownFields[i].Address==*row->Key){previewField=i;break;}}
+            if(visibleRow&&visibleRow->Key){
+                if(visibleRow->Group==3)previewWorm=WormRow(*visibleRow->Key);
+                else if(visibleRow->Group==4){for(int i=0;i<PortalFieldCount();++i)if(KnownFields[i].Address==*visibleRow->Key){previewField=i;break;}}
             }
             const bool catalogPreview=CatalogPreview();
             const int shownField=catalogPreview?previewField:previewField>=0?previewField:PortalActiveField;
             const int shownWorm=catalogPreview?previewWorm:previewWorm>=0?previewWorm:PortalActiveWorm;
             const bool wormHeader=shownWorm>=0;
-            const bool titlePreview=PortalTitlePreview();
             outline(workLeft,headerEnd,4,6,Selection==204&&InPage?T::Primary:border);
             const auto headerAction=[&](int id,int x1,int x2,std::string_view caption){
                 const bool ready=PortalActionReady(id),focused=ready&&InPage&&Selection==id;
@@ -963,11 +1008,12 @@ void Interface::RenderPortal(Canvas& c) {
                 c.PutBold(5,x1+(x2-x1+1-Window::Cells(caption))/2,caption,!ready?Palette::SecondaryInactive:flash?Palette::Focus:Palette::Secondary);
                 if(ready)c.Target(x1,4,x2,6,id,true);
             };
-            if(alias||fieldAction||wormAction)headerAction(alias?210:215,actionLeft,c.Width,alias?"Alias":wormAction?"Kill":"Purge");
+            if(alias||fieldAction)headerAction(alias?210:215,actionLeft,c.Width,alias?"Alias":"Purge");
             c.Target(workLeft,4,headerEnd,6,204,true);
             if(NameEditing){
                 c.PutBold(5,nameX,StageName,Palette::Primary);
-                c.PutCursor(5,nameX+static_cast<int>(NameCursor),StageName.substr(NameCursor,1));
+                c.PutCursor(5,nameX,StageName,NameCursor);
+                c.Editor(5,nameX-1,headerEnd-1,204,nameX,StageName);
             }else{
                 const auto owner=ClipCells(PortalOwnName(),16);
                 std::string context=shownField>=0?PortalFieldName(shownField):wormHeader?
@@ -978,78 +1024,91 @@ void Interface::RenderPortal(Canvas& c) {
                 const auto heading=Window::FitHeading(owner,context,
                     !MeritMode&&shownField>=0?PortalFieldHeld(shownField):!MeritMode&&shownWorm>0?PortalWormClock(shownWorm):"",
                     !MeritMode&&shownField>=0?PortalCurrencyName(shownField):"",headerEnd-nameX-1);
+                const int primary=muted?Palette::PrimaryInactive:Palette::Primary;
+                const int secondary=muted?Palette::SecondaryInactive:Palette::Secondary;
                 int contextX=nameX;
                 if(!heading.Owner.empty()){
-                    c.PutBold(5,nameX,heading.Owner,Palette::Primary);
+                    c.PutBold(5,nameX,heading.Owner,primary);
                     const int arrowX=nameX+Window::Cells(heading.Owner)+1;
-                    c.PutBold(5,arrowX,"→",Palette::Secondary);contextX=arrowX+2;
+                    c.PutBold(5,arrowX,"→",secondary);contextX=arrowX+2;
                 }
-                const auto& title=heading.Context;
-                c.PutBold(5,contextX,title,!MeritMode&&titlePreview?Palette::Secondary:Palette::Primary);
-                if(!heading.Value.empty())c.PutBold(5,headerEnd-1-Window::Cells(heading.Value),heading.Value,Palette::Secondary);
+                c.PutBold(5,contextX,heading.Context,!MeritMode&&titlePreview?secondary:primary);
+                if(!heading.Value.empty())c.PutBold(5,headerEnd-1-Window::Cells(heading.Value),heading.Value,secondary);
 
             }
-            // Central workspace: feed, recipient composer, or Wormhole selection.
-            const bool activity=(shownField<0&&shownWorm<0);
-            outline(workLeft,c.Width,7,midBottom,
-                    InPage&&(Selection==211||(Selection>=3000&&Selection<5000))?T::Primary:border);
-            c.Target(workLeft,7,c.Width,midBottom,211,true);
+            // Replace only the Tails viewport, including its hit targets.
+            const bool charms=CanCharm();
+            if(!charms||!InPage||(Selection!=205&&Selection!=207&&Selection!=Charms::Toggle))Picker.Open=false;
+            if(!charms&&Selection==Charms::Toggle)Selection=204;
+            if(Picker.Open){
+                outline(workLeft,c.Width,7,midBottom,Picker.Focused?T::Primary:border);
+                DrawCharms(c,workLeft+1,8,c.Width-1,midBottom-1);
+            }else{
+                const bool activity=(shownField<0&&shownWorm<0);
+                outline(workLeft,c.Width,7,midBottom,
+                        InPage&&(Selection==211||(Selection>=3000&&Selection<5000))?T::Primary:border);
+                c.Target(workLeft,7,c.Width,midBottom,211,true);
 
-            const auto rows=activity?TailRows():shownField>=0?FieldTailRows(shownField):WormTailRows(shownWorm);
-            const bool preview=catalogPreview||previewWorm>=0||previewField>=0;
-            const int base=wormHeader&&!preview?4000:3000;
-            int& scroll=base==4000?WormEventScroll:PortalActivityScroll;
-            int& focus=base==4000?WormEventFocus:PortalActivityFocus;
-            focus=std::clamp(focus,-1,static_cast<int>(rows.size())-1);
-            const auto height=[&](int i){return TailHeight(rows[static_cast<std::size_t>(i)]);};
-            const bool purgeNotice=shownField>=0&&PurgeNotice&&KnownFields[shownField].Address==PurgeNotice->Field;
-            if(purgeNotice&&!PurgeNotice->Actual&&Custody.PublicArc()&&Geometry.HasField(PurgeNotice->Field)&&!Geometry.AwaitingReplacement(PurgeNotice->Field)){
-                const auto* q=Geometry.Personal(PurgeNotice->Field,*Custody.PublicArc()).Latest();
-                if(q&&q->IsRoot()&&q->Cusp>=PurgeNotice->Minimum)PurgeNotice->Actual=q->Cusp;
-            }
-            const int tailEnd=midBottom-(purgeNotice?2:0);
-            const auto view=Window::Fit(static_cast<int>(rows.size()),tailEnd-8,scroll,!InPage||Selection<base||Selection>=base+1000?-1:focus,height,
-                PortalMouseTail==Selection&&PortalMouseTail!=0?&PortalTailViewport:nullptr);
-            PortalTailViewport=view;
-            int y=tailEnd-view.Rows-view.Skip;
-            const auto records=Geometry.Records();
-            for(int i=view.First;i<view.Last;++i){
-                const auto& tail=rows[static_cast<std::size_t>(i)];
-                Window::Entry entry;
-                if(Geometry.HasField(tail.Arc))entry.Source=Geometry.Describe(tail.Arc).Name;
-                else if(const auto record=std::ranges::find(records,tail.Arc,&WormRecord::Address);record!=records.end())entry.Source=record->Name;
-                else if(const auto* name=Geometry.NameFor(tail.Arc))entry.Source=*name;
-                if(entry.Source.empty())entry.Source=Hex(tail.Arc).substr(0,12);
-                if(!activity)entry.Source.clear();
-                if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence)){
-                    const bool incoming=Custody.OwnsKey(q->Recipient)&&!Custody.OwnsKey(q->Sender);
-                    entry.Sender=TailSender(q->Sender);entry.Own=Custody.OwnsKey(q->Sender);
-                    if(shownField>=0 && entry.Own && q->Recipient!=q->Sender)
-                        entry.Recipient=TailSender(q->Recipient);
-                    if(auto item=Relic::DecodeEvidenceReference(Core::FacetPayload(q->Tail))){
-                        entry.Body=item->Name;entry.Type=Relic::SharedKindName(item->Kind);entry.Added=KnownShared(*item);
-                    }else entry.Body=Core::ExtractInlineText(q->Tail).value_or(std::string{});
-                    const auto currency=Geometry.HasField(q->FieldAddress)?Geometry.Describe(q->FieldAddress).Currency:std::string("Salt");
-                    entry.Value=std::string(q->Sender==q->Recipient?"Self ":incoming?"+ ":"- ")+Decimal(q->Salt)+" "+currency;
-                }else if(const auto* proof=std::get_if<Core::CompactAntiMatter>(&tail.Evidence)){
-                    entry.Sender=TailSender(proof->Sender);entry.Own=Custody.OwnsKey(proof->Sender);
-                    entry.Body=entry.Own?"You are an asshole.":entry.Sender+" is an asshole.";
-                }else{
-                    const auto event=WormTailView(tail.Arc,std::get<Relic::WormMessage>(tail.Evidence));
-                    entry.Sender=event.Sender;entry.Own=event.Own;entry.Body=event.Label;
-                    if(event.Kind==WormUiEvent::Type::Invite){entry.Type="Scale";entry.Added=true;}
-                    if(event.Kind==WormUiEvent::Type::Object){entry.Type=Relic::SharedKindName(event.ObjectKind);entry.Added=event.Added;}
+                const auto rows=activity?TailRows():shownField>=0?FieldTailRows(shownField):WormTailRows(shownWorm);
+                const bool preview=catalogPreview||previewWorm>=0||previewField>=0;
+                const int base=wormHeader&&!preview?4000:3000;
+                int& scroll=base==4000?WormEventScroll:PortalActivityScroll;
+                int& focus=base==4000?WormEventFocus:PortalActivityFocus;
+                focus=std::clamp(focus,-1,static_cast<int>(rows.size())-1);
+                const auto height=[&](int i){return TailHeight(rows[static_cast<std::size_t>(i)]);};
+                const bool purgeNotice=shownField>=0&&PurgeNotice&&KnownFields[shownField].Address==PurgeNotice->Field;
+                if(purgeNotice&&!PurgeNotice->Actual&&Custody.PublicArc()&&Geometry.HasField(PurgeNotice->Field)&&!Geometry.AwaitingReplacement(PurgeNotice->Field)){
+                    const auto* q=Geometry.Personal(PurgeNotice->Field,*Custody.PublicArc()).Latest();
+                    if(q&&q->IsRoot()&&q->Cusp>=PurgeNotice->Minimum)PurgeNotice->Actual=q->Cusp;
                 }
-                c.Target(workLeft+1,std::max(8,y),c.Width-1,std::min(tailEnd-1,y+height(i)-1),base+i,true);
-                Window::Tail(c,y,workLeft,c.Width,8,tailEnd-1,entry,Selection==base+i);
-                y+=height(i);
-            }
-            if(purgeNotice){
-                Window::Entry notice;
-                notice.Sender=PurgeNotice->Actual?"Continuum Released":"Reacquisition Pending";
-                notice.Body="Reacquisition "+Decimal(PurgeNotice->Actual.value_or(PurgeNotice->Minimum))+" of 65,535";
-                notice.Own=true;
-                Window::Tail(c,tailEnd,workLeft,c.Width,8,midBottom-1,notice,false);
+                const int tailEnd=midBottom-(purgeNotice?2:0);
+                const auto view=Window::Fit(static_cast<int>(rows.size()),tailEnd-8,scroll,!InPage||Selection<base||Selection>=base+1000?-1:focus,height,
+                    PortalMouseTail==Selection&&PortalMouseTail!=0?&PortalTailViewport:nullptr);
+                PortalTailViewport=view;
+                int y=tailEnd-view.Rows-view.Skip;
+                const auto records=Geometry.Records();
+                for(int i=view.First;i<view.Last;++i){
+                    const auto& tail=rows[static_cast<std::size_t>(i)];
+                    Window::Entry entry;
+                    const auto author=TailAuthor(tail);
+                    entry.Muted=Geometry.Blocked(tail.Arc)||(author&&Geometry.Blocked(*author));
+                    if(Geometry.HasField(tail.Arc))entry.Source=Geometry.Describe(tail.Arc).Name;
+                    else if(const auto record=std::ranges::find(records,tail.Arc,&WormRecord::Address);record!=records.end())entry.Source=record->Name;
+                    else if(const auto* name=Geometry.NameFor(tail.Arc))entry.Source=*name;
+                    if(entry.Source.empty())entry.Source=Hex(tail.Arc).substr(0,12);
+                    if(!activity)entry.Source.clear();
+                    if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence)){
+                        const bool incoming=Custody.OwnsKey(q->Recipient)&&!Custody.OwnsKey(q->Sender);
+                        entry.Sender=TailSender(q->Sender);entry.Own=Custody.OwnsKey(q->Sender);
+                        if(shownField>=0 && entry.Own && q->Recipient!=q->Sender)
+                            entry.Recipient=TailSender(q->Recipient);
+                        if(auto item=Relic::DecodeEvidenceReference(Core::FacetPayload(q->Tail))){
+                            entry.Body=item->Name;entry.Type=Relic::SharedKindName(item->Kind);entry.Added=KnownShared(*item);
+                            entry.Muted|=Geometry.Blocked(item->Address);
+                        }else entry.Body=Core::ExtractInlineText(q->Tail).value_or(std::string{});
+                        const auto currency=Geometry.HasField(q->FieldAddress)?Geometry.Describe(q->FieldAddress).Currency:std::string("Salt");
+                        entry.Value=std::string(q->Sender==q->Recipient?"Self ":incoming?"+ ":"- ")+Decimal(q->Salt)+" "+currency;
+                    }else if(const auto* proof=std::get_if<Core::CompactAntiMatter>(&tail.Evidence)){
+                        entry.Sender=TailSender(proof->Sender);entry.Own=Custody.OwnsKey(proof->Sender);
+                        entry.Body=entry.Own?"You are an asshole.":entry.Sender+" is an asshole.";
+                    }else{
+                        const auto event=WormTailView(tail.Arc,std::get<Relic::WormMessage>(tail.Evidence));
+                        entry.Sender=event.Sender;entry.Own=event.Own;entry.Body=event.Label;
+                        if(event.PublicObject)entry.Muted|=Geometry.Blocked(event.PublicObject->Address);
+                        if(event.Kind==WormUiEvent::Type::Invite){entry.Type="Scale";entry.Added=true;}
+                        if(event.Kind==WormUiEvent::Type::Object){entry.Type=Relic::SharedKindName(event.ObjectKind);entry.Added=event.Added;}
+                    }
+                    c.Target(workLeft+1,std::max(8,y),c.Width-1,std::min(tailEnd-1,y+height(i)-1),base+i,true);
+                    Window::Tail(c,y,workLeft,c.Width,8,tailEnd-1,entry,Selection==base+i);
+                    y+=height(i);
+                }
+                if(purgeNotice){
+                    Window::Entry notice;
+                    notice.Sender=PurgeNotice->Actual?"Continuum Released":"Reacquisition Pending";
+                    notice.Body="Reacquisition "+Decimal(PurgeNotice->Actual.value_or(PurgeNotice->Minimum))+" of 65,535";
+                    notice.Own=true;
+                    Window::Tail(c,tailEnd,workLeft,c.Width,8,midBottom-1,notice,false);
+                }
             }
             // Recipient is the fixed left slot above. The middle Message
             // input expands with terminal width. The rightmost amount button
@@ -1057,18 +1116,23 @@ void Interface::RenderPortal(Canvas& c) {
             const int homeLeft=workLeft;
             const bool economic=PortalEconomicComposer();
             const int amountLeft=c.Width-17; // 18 terminal cells, inclusive
-            const int homeRight=economic?amountLeft-1:c.Width;
-            outline(homeLeft,homeRight,footer-2,footer,Selection==205?T::Primary:border);
+            const int homeRight=(economic?amountLeft-1:c.Width)-(charms?Charms::ButtonWidth:0);
+            outline(homeLeft,homeRight,footer-2,footer,Selection==205&&!(Picker.Open&&Picker.Focused)?T::Primary:border);
             const bool composerReady=PortalActionReady(205);
             const bool spawnComposer=SpawnAction();
             const bool naming=spawnComposer&&PortalWormNaming;
-            if(composerReady)c.Target(homeLeft,footer-2,homeRight,footer,205,true);
+            if(CanCompose())c.Target(homeLeft,footer-2,homeRight,footer,205,true);
             const int inputX=homeLeft+4;
             const int inputWidth=std::max(0,homeRight-inputX-1);
             const bool paste=PortalActionReady(212);
             const bool editing=InPage&&Selection==205&&PortalTyping;
             const auto& text=economic?PortalMemo:PortalText;
             const auto cursor=economic?PortalMemoCursor:PortalTextCursor;
+            if(charms){
+                const bool selected=InPage&&(Selection==Charms::Toggle||(Picker.Open&&Picker.Focused));
+                Window::Button(c,footer-2,homeRight+1,Charms::ButtonWidth,Charms::Icon,selected,Palette::Secondary);
+                c.Target(homeRight+1,footer-2,homeRight+Charms::ButtonWidth,footer,Charms::Toggle);
+            }
             c.PutBold(footer-1,homeLeft+2,"+",InPage&&Selection==212?Palette::Focus:paste?Palette::Primary:Palette::PrimaryInactive);
             if(paste)c.Target(homeLeft+1,footer-1,homeLeft+3,footer-1,212,true);
             if(!ClipboardNotice.empty() && Clock::now()<ClipboardNoticeUntil){
@@ -1078,7 +1142,10 @@ void Interface::RenderPortal(Canvas& c) {
                 else c.PutSlot(footer-1,inputX,"…",Palette::PrimaryInactive);
                 c.PutSlot(footer-1,homeRight-6,"Scale",Palette::PrimaryInactive);
                 c.PutBold(footer-1,homeLeft+2,"+",paste?Palette::Primary:Palette::PrimaryInactive);
-                if(naming&&editing)c.PutCursor(footer-1,inputX+static_cast<int>(PortalWormCursor),PortalWormTitle.substr(PortalWormCursor,1));
+                if(naming){
+                    if(editing)c.PutCursor(footer-1,inputX,PortalWormTitle,PortalWormCursor);
+                    c.Editor(footer-1,inputX-1,homeRight-7,205,inputX,PortalWormTitle);
+                }
             }else if(PortalComposeObject){
                 Window::FacetLine(c,footer-1,homeLeft,homeRight,PortalComposeObject->Label,false,!composerReady,editing&&composerReady,Relic::SharedKindName(PortalComposeObject->ObjectKind));
                 // The composer plus is a paste control, not a status marker.
@@ -1087,21 +1154,25 @@ void Interface::RenderPortal(Canvas& c) {
                 if(editing)c.PutCursor(footer-1,inputX);
                 else c.PutSlot(footer-1,inputX,"…",Palette::PrimaryInactive);
             }else if(inputWidth>2){
-                const int size=static_cast<int>(text.size());
-                const int start=std::clamp(static_cast<int>(std::min(cursor,text.size()))-inputWidth/2,0,std::max(0,size-inputWidth+1));
-                const bool leading=start>0;
-                const int room=inputWidth-static_cast<int>(leading);
-                const bool trailing=size-start>room;
-                const int shown=std::min(size-start,room-static_cast<int>(trailing));
-                if(leading)c.PutSlot(footer-1,inputX,"…",Palette::PrimaryInactive);
-                c.PutSlot(footer-1,inputX+leading,text.substr(start,shown),composerReady?Palette::Secondary:Palette::SecondaryInactive);
-                if(trailing)c.PutSlot(footer-1,inputX+leading+shown,"…",Palette::PrimaryInactive);
-                const int glyph=cursor==0?0:static_cast<int>(cursor-1);
-                if(editing&&glyph>=start&&glyph<start+shown)c.PutCursor(footer-1,inputX+leading+glyph-start,text.substr(glyph,1));
+                const auto slice=Runes::ClipCaret(text,cursor,inputWidth,PortalMouseStart);
+                const int x=inputX+int(slice.Left);
+                if(slice.Left)c.PutSlot(footer-1,inputX,"…",Palette::PrimaryInactive);
+                c.PutSlot(footer-1,x,slice.Text,composerReady?Palette::Secondary:Palette::SecondaryInactive);
+                if(slice.Right)c.PutSlot(footer-1,inputX+inputWidth-1,"…",Palette::PrimaryInactive);
+                if(editing)c.PutCursor(footer-1,x,slice.Text,slice.Cursor);
+                if(CanCompose()){
+                    const auto start=std::min(cursor,text.size())-slice.Cursor;
+                    c.Editor(footer-1,inputX-1,homeRight-1,205,x,slice.Text,false,start);
+                    if(slice.Right){
+                        const int more=inputX+inputWidth-1;
+                        c.Editor(footer-1,more,homeRight-1,205,more,{},false,
+                                 Runes::Next(text,start+slice.Text.size()));
+                    }
+                }
             }
             if(economic){
                 outline(amountLeft,c.Width,footer-2,footer,Selection==207&&InPage?T::Primary:border);
-                if(PortalActionReady(207))c.Target(amountLeft,footer-2,c.Width,footer,207,true);
+                if(CanCompose())c.Target(amountLeft,footer-2,c.Width,footer,207,true);
                 // Empty Amount behaves like Message: the muted hint disappears
                 // immediately on focus, while entered digits remain secondary.
                 const bool amountHint=PortalAmount.empty()&&!(InPage&&Selection==207);
@@ -1113,18 +1184,11 @@ void Interface::RenderPortal(Canvas& c) {
                 // the stable 18-cell amount control.
                 const int amountX=amountLeft+1+
                     (interior-static_cast<int>(shown.size()))/2;
-                if(!amountHint&&PortalAmount.empty())c.PutCursor(footer-1,amountX);
-                else if(PortalAmountError)c.PutSlot(footer-1,amountX,shown,Palette::Warning);
+                if(PortalAmountError)c.PutSlot(footer-1,amountX,shown,Palette::Warning);
                 else if(amountHint)c.PutBold(footer-1,amountX,shown,PortalActionReady(207)?Palette::Secondary:Palette::SecondaryInactive);
                 else c.PutSlot(footer-1,amountX,shown,PortalActionReady(207)?Palette::Secondary:Palette::SecondaryInactive);
-                if(Selection==207&&InPage&&!PortalAmount.empty()){
-                    const std::string grouped=PortalGroupedMass(PortalAmount);
-                    const std::size_t digit=PortalAmountCursor==0?0:PortalAmountCursor-1;
-                    const int glyph=GroupedDigitCell(grouped,digit);
-                    const int x=amountX+glyph;
-                    if(x>amountLeft&&x<c.Width)
-                        c.PutCursor(footer-1,x,std::string(1,grouped[static_cast<std::size_t>(glyph)]));
-                }
+                if(Selection==207&&InPage)c.PutCursor(footer-1,amountX,shown,PortalAmountCursor,true);
+                if(CanCompose()&&!amountHint)c.Editor(footer-1,amountLeft+1,c.Width-1,207,amountX,shown,true);
             }
 
 }
@@ -1139,6 +1203,7 @@ void Interface::NavigatePortalTab(bool backwards) {
     else if(PortalActionReady(215))stops.push_back(215);
     stops.push_back(211);
     if(PortalActionReady(205))stops.push_back(205);
+    if(CanCharm())stops.push_back(Charms::Toggle);
     const int region=(current>=100&&current<200)||(current>=219&&current<=223)?203:
         current>=3000&&current<5000?211:current==207||current==212?205:current;
     const auto it=std::ranges::find(stops,region);
@@ -1323,7 +1388,7 @@ void Interface::NavigatePortalHorizontal(bool right) {
             else if(Selection==201||Selection==208||Selection==209){if(right)Selection=PortalActionReady(212)?212:PortalActionReady(205)?205:204;}
             else if(Selection==203&&right)Selection=204;
             else if(Selection==204)Selection=right?(actionReady?action:PortalActionReady(205)?205:204):203;
-            else if(Selection==210||Selection==215)Selection=right?205:204;
+            else if(Selection==210||Selection==215)Selection=right?(PortalActionReady(205)?205:211):204;
             else if(Selection==206&&right)Selection=204;
             // Lists and activity objects are keyboard islands. Left/Right
             // never change columns from a row: only headers, actions, and

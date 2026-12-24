@@ -5,7 +5,8 @@ namespace Mowsie {
 
 
     void Interface::Click(int column,int row) {
-        if(row==2){ClickTab(column,row);return;}
+        PortalMouseStart=std::string_view::npos;
+        if(row==2){Picker.Open=false;ClickTab(column,row);return;}
         // The palette and Core editor have their own hit regions, but keep
         // the ordinary navigation actions untouched.
         if(ColorsEditing){
@@ -21,7 +22,12 @@ namespace Mowsie {
             return;
         }
         if(NameEditing){
-            if(Tab==2)for(const auto& target:ClickTargets)if(target.Selection==210&&column>=target.Left&&column<=target.Right&&row>=target.Top&&row<=target.Bottom){NameEditing=false;Selection=210;return;}
+            if(Tab==2)for(auto it=ClickTargets.rbegin();it!=ClickTargets.rend();++it){
+                if(column<it->Left||column>it->Right||row<it->Top||row>it->Bottom)continue;
+                if(it->Selection==204)Runes{StageName,NameCursor}.Place(it->Caret,column);
+                if(it->Selection==210){NameEditing=false;Selection=210;}
+                break;
+            }
             return;
         }
         const bool traceEditing=TraceEditing;
@@ -31,7 +37,37 @@ namespace Mowsie {
         // Latest rendered control wins if hit regions ever overlap.
         for(auto it=ClickTargets.rbegin();it!=ClickTargets.rend();++it){
             if(column<it->Left||column>it->Right||row<it->Top||row>it->Bottom)continue;
+            if(Tab==2&&it->Selection<0){
+                // When browsing, the grid and its toggle share focus.
+                if(it->Selection==Charms::Toggle && Selection!=Charms::Toggle &&
+                   !(Picker.Open&&Picker.Focused)){
+                    if(!CanCharm())return;
+                    FocusComposer(205);
+                    Selection=Charms::Toggle;PortalTyping=false;
+                }else CharmHit(it->Selection,column,row);
+                return;
+            }
+            if(Picker.Open){
+                if(it->Selection!=205&&it->Selection!=207&&it->Selection!=212){
+                    Picker.Open=false;
+                    if(it->Selection!=215)return;
+                }
+                Picker.Focus(false);
+            }
             if(gridEditing&&(it->Selection<1000||(it->Selection-1000)/10!=FieldFocus))return;
+            if(Tab==2&&(it->Selection==205||it->Selection==207)){
+                FocusComposer(it->Selection);
+                if(it->Caret&&Selection==it->Selection&&InPage&&CanCompose()){
+                    if(Selection==207)Runes{PortalAmount,PortalAmountCursor}.Place(it->Caret,column);
+                    else if(PortalWormNaming)Runes{PortalWormTitle,PortalWormCursor}.Place(it->Caret,column);
+                    else if(!PortalComposeObject){
+                        const bool field=PortalEconomicComposer();
+                        Runes{field?PortalMemo:PortalText,field?PortalMemoCursor:PortalTextCursor}.Place(it->Caret,column);
+                        PortalMouseStart=it->Caret.Offsets.front();
+                    }
+                }
+                return;
+            }
             if(Tab==2&&!PortalActionReady(it->Selection)&&it->Selection!=PortalLeftAction())return;
             const bool alreadySelected=InPage&&Selection==it->Selection;
             const int previous=InPage?Selection:0;
@@ -43,7 +79,12 @@ namespace Mowsie {
                     FieldMatrixFocus=1;Selection=0;CopyMatrixLog();return;
                 }
                 if(it->Selection>=1&&it->Selection<=5){
-                    if(traceEditing&&Selection==it->Selection){TraceEditing=true;TraceEnter();return;}
+                    if(traceEditing&&Selection==it->Selection){
+                        TraceEditing=true;
+                        if(it->Caret)Runes{TraceNumber.Text,TraceNumber.Cursor}.Place(it->Caret,column);
+                        else TraceEnter();
+                        return;
+                    }
                     FieldMatrixFocus=0;Selection=it->Selection;TraceEnter();return;
                 }
                 if(traceEditing)return;
@@ -65,7 +106,10 @@ namespace Mowsie {
                     return;
                 }
                 if(it->Selection>=600&&it->Selection<=602&&FieldCreating){
-                    FocusField(0);FieldGo(it->Selection-598);return;
+                    FocusField(0);FieldGo(it->Selection-598);
+                    const auto index=static_cast<std::size_t>(it->Selection-600);
+                    Runes{FieldDraft[index],FieldCursor[index]}.Place(it->Caret,column);
+                    return;
                 }
                 if(it->Selection==603){
                     FocusField(0);if(!FieldCreating)BeginFieldCreation();FieldGo(2);return;
@@ -81,7 +125,7 @@ namespace Mowsie {
                 }
             }else{
                 if(Tab==0){
-                    if(it->Selection>=100){
+                    if(it->Selection==24||it->Selection>=100){
                         Selection=it->Selection;
                         drill(alreadySelected);
                         return;
@@ -118,19 +162,8 @@ namespace Mowsie {
                     }
                     if(Selection>=100&&Selection<200)WormFocus=Selection-100;
                     if(Selection>=4000&&Selection<5000)WormEventFocus=Selection-4000;
-                    if(Selection==205){
-                        PortalTyping=true;
-                        if(PortalEconomicComposer())PortalMemoCursor=PortalMemo.size();
-                        else PortalTextCursor=PortalText.size();
-                        return;
-                    }
-                    if(Selection==207){
-                        PortalTyping=false;
-                        PortalAmountCursor=PortalAmount.size();
-                        return;
-                    }
                     PortalTyping=false;
-                    if(Selection==206 || (Selection==215 && PortalCollection==1)){drill(alreadySelected);return;}
+                    if(Selection==206||Selection==215){drill(alreadySelected);return;}
                     // Ordinary roster clicks preview first; recipient pickers act directly.
                     if(Selection>=100&&Selection<200){
                         drill(alreadySelected||PortalRecipientMode||WormPicker());return;
@@ -140,6 +173,7 @@ namespace Mowsie {
             }
             return;
         }
+        Picker.Open=false;
         if(gridEditing||traceEditing)return;
     }
 
@@ -185,6 +219,8 @@ namespace Mowsie {
                     break;
                 }
                 if(Tab==2 && !NameEditing){
+                    if(Picker.Open)Picker.Focus(false);
+                    PortalMouseStart=std::string_view::npos;
                     if(PasteOverflow || pos>512)ClipboardFeedback("Paste exceeds 512 bytes");
                     else InsertPortalPaste(Pending.substr(0,pos));
                 }
@@ -208,6 +244,9 @@ namespace Mowsie {
                         if(std::sscanf(modifier.c_str(),"<%d;%d;%d",&button,&column,&row)==3){
                             if(button==0)Click(column,row);
                             else if(button==2 && ColorsEditing && row==3){Click(column,row);Key(" ");}
+                            else if((button==64||button==65)&&Picker.Open){
+                                if(Picker.Contains(column,row))Picker.Scroll(button==65);
+                            }
                             else if((button==64||button==65)&&(ColorsEditing||TraceEditing))
                                 Key(button==64?"up":"down");
                             else if((button==64||button==65)&&!NameEditing)
@@ -225,8 +264,17 @@ namespace Mowsie {
                     else if(command=='~'&&modifier=="3")Key("delete");
                     else Key("other");
                 }else {Pending.erase(0,1);Key("esc");}
+            }else if(a>=0xc2&&a<=0xf4){
+                // A terminal input method may deliver a glyph over several reads.
+                const std::size_t count=a<0xe0?2:a<0xf0?3:4;
+                if(Pending.size()<count)break;
+                const auto glyph=std::string_view(Pending).substr(0,count);
+                if(!Core::ValidUtf8(glyph)){Pending.erase(0,1);continue;}
+                if(!Picker.Open||!Picker.Focused)InsertMessageGlyph(glyph);
+                Pending.erase(0,count);
             }else {
                 Pending.erase(0,1);
+                if(a==5){Key("charms");continue;} // Ctrl+E
                 if(a==3){Key("quit");continue;}
                 if(a==21){Key("clear");continue;}
                 if(a==13||a==10){Key("enter");continue;}

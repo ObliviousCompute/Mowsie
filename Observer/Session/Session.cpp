@@ -63,7 +63,7 @@ void Session::Update(){
     ucred peer{};socklen_t length=sizeof(peer);
     if(getsockopt(incoming.Value,SOL_SOCKET,SO_PEERCRED,&peer,&length)<0 || peer.uid!=geteuid())return;
     pollfd packet{incoming.Value,POLLIN,0};
-    if(poll(&packet,1,1000)<=0)return;
+    if(WaitUntil(&packet,1,Clock::now()+Flux<5>)<=0)return;
     std::array<char,4096> bytes{};
     alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
     iovec io{bytes.data(),bytes.size()};msghdr msg{};

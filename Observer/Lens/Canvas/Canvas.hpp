@@ -5,12 +5,23 @@ struct Canvas {
     std::vector<std::string> Lines;
     // Click regions are registered by the same layout that draws each control.
     // Selection IDs already belong to the keyboard navigation system.
-    struct Hit {int Left,Top,Right,Bottom,Selection;bool Activate;};
+    struct Hit {
+        int Left,Top,Right,Bottom,Selection;
+        bool Activate;
+        Runes::Stops Caret{};
+    };
     std::vector<Hit> Hits;
     void Target(int left,int top,int right,int bottom,int selection,bool activate=false) {
         if(left<=right&&top<=bottom&&right>=1&&bottom>=1&&left<=Width&&top<=Height)
             Hits.push_back({std::max(1,left),std::max(1,top),std::min(Width,right),
                             std::min(Height,bottom),selection,activate});
+    }
+
+    // Registered after the surrounding button, only on the editable line.
+    void Editor(int row,int left,int right,int id,int x,std::string_view shown,
+                bool grouped=false,std::size_t first=0){
+        if(row<1||row>Height||left>right)return;
+        Hits.push_back({left,row,right,row,id,false,Runes::Stops(x,shown,grouped,first)});
     }
 
     explicit Canvas(int w,int h,const Config& config):Width(std::max(1,w)),Height(std::max(1,h)),ThemeConfig(config),Lines(static_cast<std::size_t>(Height)) {}
@@ -26,29 +37,45 @@ struct Canvas {
         return RgbEscape(ThemeRgb(ThemeConfig.Colors,slot));
     }
     void Put(int row,int col,std::string_view text,Tone tone=Tone::Gray,
-             int themeSlot=-1,bool bold=false) {
+             int themeSlot=-1,bool bold=false,bool highlight=false) {
         if(row<1||row>Height||col<1||col>Width)return;
-        std::string safe;
-        int remaining=Width-col+1;
-        // UTF-8 continuation bytes do not occupy additional terminal columns.
-        // Names may contain non-ASCII letters; avoid breaking a codepoint.
-        for(std::size_t i=0;i<text.size()&&remaining>0;) {
-            unsigned char lead=static_cast<unsigned char>(text[i]);
-            std::size_t size=(lead<128?1:(lead>=240?4:(lead>=224?3:2)));
-            if(i+size>text.size())break;
-            bool valid=true;
-            for(std::size_t j=1;j<size;++j)if((static_cast<unsigned char>(text[i+j])&0xc0)!=0x80)valid=false;
-            if(!valid)break;
-            // Fixed-width presentation treats most printable UTF-8 codepoints as
-            // one terminal column. Display of East Asian wide names may differ.
-            safe.append(text.substr(i,size));i+=size;--remaining;
-        }
-        std::string fg=Color(tone);
-        if(themeSlot>=0 && themeSlot<10)
-            fg=RgbEscape(ThemeRgb(ThemeConfig.Colors,static_cast<std::size_t>(themeSlot)));
-        Lines[static_cast<std::size_t>(row-1)]+="\033["+std::to_string(col)+"G"+
-            (bold?"\033[1m":"")+fg+safe+"\033[0m";
+        const auto fg=themeSlot>=0 && themeSlot<10
+            ? RgbEscape(ThemeRgb(ThemeConfig.Colors,static_cast<std::size_t>(themeSlot)))
+            : Color(tone);
+        PutInk(row,col,text,fg,bold,highlight);
     }
+    void PutFocusDot(int row,int col,bool focused){
+        PutSlot(row,col,"•",focused?Palette::Focus:Palette::SecondaryInactive);
+    }
+    // The first public Arc byte is the lexicographic bucket on the 256-hue wheel.
+    enum class ScribeMark {Unpinned,Pinned,Blocked};
+    void PutScribe(int row,int col,std::string_view text,int hue,ScribeMark mark,bool focused) {
+        if(row<1||row>Height||col<1||col>Width)return;
+        const bool pinned=mark==ScribeMark::Pinned;
+        if(!focused&&pinned){
+            PutInk(row,col,text,RgbEscape(HueRgb(hue)),pinned,false);
+            return;
+        }
+        const int slot=focused?Palette::Focus:
+            mark==ScribeMark::Blocked?Palette::SecondaryInactive:Palette::Secondary;
+        Put(row,col,text,Tone::Gray,slot,pinned);
+    }
+private:
+    void PutInk(int row,int col,std::string_view text,std::string_view fg,bool bold,bool highlight) {
+        auto& line=Lines[static_cast<std::size_t>(row-1)];
+        line+="\033["+std::to_string(col)+"G";
+        if(bold)line+="\033[1m";
+        if(highlight){
+            const auto focus=ThemeRgb(ThemeConfig.Colors,Palette::Focus);
+            line+=RgbEscape(focus,true);
+            // Color glyphs keep their artwork. Monochrome fallbacks need contrast.
+            fg=focus[0]*3+focus[1]*6+focus[2]>1300?"\033[30m":"\033[97m";
+        }
+        line+=fg;
+        CellMetrics::Prefix(text,Width-col+1,CellMetrics::View::Screen,&line);
+        line+="\033[0m";
+    }
+public:
     void PutSlot(int row,int col,std::string_view text,int slot) {
         Put(row,col,text,Tone::Gray,slot);
     }
@@ -59,11 +86,14 @@ struct Canvas {
     void PutBold(int row,int col,std::string_view text,Tone tone) {
         Put(row,col,text,tone,-1,true);
     }
-    // Color only the glyph at the live editing position. Do not draw a
-    // terminal caret, reverse-video cell, or background highlight.
-    void PutCursor(int row,int col,std::string_view glyph={},Tone tone=Tone::Primary) {
-        if(glyph.empty())glyph="…";
-        Put(row,col,glyph,tone);
+    // Picker and draft share exactly the same focus background.
+    void PutCharm(int row,int col,std::string_view text,bool selected){
+        Put(row,col,text,Tone::Gray,Palette::Primary,false,selected);
+    }
+    void PutCursor(int row,int col,std::string_view text={},std::size_t cursor=0,bool grouped=false) {
+        const auto mark=Runes::Caret(text,cursor,grouped);
+        if(Emoji::Find(mark.Glyph))PutCharm(row,col+mark.Cell,mark.Glyph,true);
+        else Put(row,col+mark.Cell,mark.Glyph,Tone::Primary);
     }
     // Per-cell truecolor is only needed for the Shell's soft gradient.
     // Each glyph passed here is a single fixed-width terminal character.
@@ -208,7 +238,7 @@ struct Canvas {
                 static_cast<char>(0x80|((cp>>6)&63)),
                 static_cast<char>(0x80|(cp&63))};
     }
-    // All graph surfaces share slots 9 and 10, regardless of page.
+    // Meter gradients use slots 8 and 9; slot 10 is reserved for focus.
     void EdgeFlowMeter(int row,int left,int width,double fraction,bool rightToLeft) {
         if(width<=0)return;
         const int dots=std::clamp(static_cast<int>(std::lround(

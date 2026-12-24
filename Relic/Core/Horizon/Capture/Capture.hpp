@@ -47,9 +47,9 @@ struct Outcome {
 class Phase {
     friend struct Horizon;friend class Shard;
     Packet Input;
-    std::optional<Hash> Base;
+    std::optional<Hash> Bias;
     std::vector<Packet> Particles;
-    explicit Phase(Packet packet,std::optional<Hash> base):Input(std::move(packet)),Base(base){}
+    explicit Phase(Packet packet,std::optional<Hash> bias):Input(std::move(packet)),Bias(bias){}
 public:
     const Packet& Evidence() const {return Input;}
     const std::vector<Packet>& Outward() const {return Particles;}
@@ -79,7 +79,7 @@ private:
     struct Acquisition {bool Purge;std::vector<Key> Protected;};
     std::map<Hash,Acquisition> Replacement;
     friend class Shard;
-    struct PreparedEvidence {std::optional<Packet> Evidence;std::optional<Void::Prepared> Candidate;Hash Base{};};
+    struct PreparedEvidence {std::optional<Packet> Evidence;std::optional<Void::Prepared> Candidate;Hash Bias{};};
     std::vector<PreparedEvidence>* BatchEvidence=nullptr;
     Change Admit(Void::Position& local,const Quark& q);
     template<class T> bool Authenticated(const T& evidence) const {

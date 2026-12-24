@@ -2,7 +2,6 @@
 #include "Relic/Inlay/Covet/Covet.hpp"
 #include <filesystem>
 #include <optional>
-#include <chrono>
 #include <memory>
 #include <string_view>
 
@@ -11,7 +10,7 @@ struct Canvas;
 struct TitleMenu;
 enum class TitleResult {Active,Resume,Detach,Exit};
 std::shared_ptr<TitleMenu> OpenTitle(const std::filesystem::path& root,std::string_view identity);
-void RenderTitle(TitleMenu& title,Canvas& c,std::chrono::steady_clock::time_point now);
+void RenderTitle(TitleMenu& title,Canvas& c,Relic::Hex::Clock::time_point now);
 TitleResult InputTitle(TitleMenu& title,std::string_view bytes);
 TitleResult TickTitle(TitleMenu& title);
 struct CrumbSelection {

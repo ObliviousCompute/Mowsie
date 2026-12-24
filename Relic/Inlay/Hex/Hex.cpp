@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <stdexcept>
 #include <array>
-#include <chrono>
 #include <utility>
 #include <openssl/rand.h>
 #include <limits>
@@ -229,7 +228,7 @@ Key PasswordKey(std::string_view password,std::span<const Core::Byte,16> salt){
 namespace Relic::Hex::BIP39 {
 namespace {
 constexpr char English[] =
-#include "Relic/Inlay/Hex/Glyphs.inc"
+#include "Relic/Inlay/Hex/Crumbs.inc"
 ;
 const std::vector<std::string_view>& WordList(){
     static const auto words=[] {

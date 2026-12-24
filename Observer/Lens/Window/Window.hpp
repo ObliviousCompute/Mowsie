@@ -5,18 +5,10 @@ struct Window {
     struct View {int First=0,Last=0,Rows=0,Skip=0;};
     struct Entry {
         std::string Source,Sender,Recipient,Body,Value,Type;
-        bool Own=false,Added=false;
+        bool Own=false,Added=false,Muted=false;
     };
-    static int Cells(std::string_view text){
-        return static_cast<int>(std::count_if(text.begin(),text.end(),[](unsigned char b){return (b&0xc0)!=0x80;}));
-    }
-    static std::string Clip(std::string_view text,int room){
-        if(room<=0)return {};
-        if(Cells(text)<=room)return std::string(text);
-        std::size_t at=0;
-        for(int i=0;i<room-1;++i){++at;while(at<text.size()&&(static_cast<unsigned char>(text[at])&0xc0)==0x80)++at;}
-        return std::string(text.substr(0,at))+"…";
-    }
+    static int Cells(std::string_view text){return CellMetrics::ScreenCells(text);}
+    static std::string Clip(std::string_view text,int room){return CellMetrics::Ellipsize(text,room);}
     // Preserve the balance (or countdown) before optional title context.
     struct Heading {std::string Owner,Context,Value;};
     static Heading FitHeading(std::string owner,std::string context,std::string value,std::string unit,int room){
@@ -77,8 +69,9 @@ struct Window {
     }
     static void Tail(Canvas& c,int y,int left,int right,int top,int bottom,const Entry& item,bool selected){
         const int x=left+2,end=right-1;
-        const int prose=selected?Palette::Focus:item.Own?Palette::SecondaryInactive:Palette::Secondary;
-        const int primary=item.Own?Palette::PrimaryInactive:Palette::Primary;
+        const bool inactive=item.Own||item.Muted;
+        const int prose=selected?Palette::Focus:inactive?Palette::SecondaryInactive:Palette::Secondary;
+        const int primary=inactive?Palette::PrimaryInactive:Palette::Primary;
         const int heading=selected?Palette::Focus:primary;
         if(y>=top&&y<=bottom){
             const auto value=Clip(item.Value,std::max(0,end-x-12));
@@ -107,7 +100,7 @@ struct Window {
             if(y+1>=top&&y+1<=bottom)c.PutSlot(y+1,l,"╭"+Canvas::Repeat("─",r-l-1)+"╮",ink);
             if(y+2>=top&&y+2<=bottom){
                 c.PutSlot(y+2,l,"│",ink);c.PutSlot(y+2,r,"│",ink);
-                FacetLine(c,y+2,l,r,item.Body,item.Added,item.Own,selected,item.Type);
+                FacetLine(c,y+2,l,r,item.Body,item.Added,inactive,selected,item.Type);
             }
             if(y+3>=top&&y+3<=bottom)c.PutSlot(y+3,l,"╰"+Canvas::Repeat("─",r-l-1)+"╯",ink);
         }

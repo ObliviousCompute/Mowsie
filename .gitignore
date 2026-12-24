@@ -51,6 +51,14 @@ Thumbs.db
 # Local notes, seed overrides and runtime data (never ignore Observer source)
 /HANDOFF.md
 /Invoke.local
+*.inv
+*.stasis
+*.inv.*.new
+*.inv.tmp.*
+*.stasis.tmp.*
+Tails.bin
+/Observer/Prism
+!/Observer/Prism/
 /Observer/Invoke
 /Observer/Fields/
 Dex.conf
@@ -58,3 +66,10 @@ Dex.conf
 *.singularity
 *.log
 *.core
+
+# Private portable Observer profiles, journals and transient vault writes
+*.invoke
+*.glyph
+*.invoke.*
+*.glyph.*
+.*.invoke.session/
