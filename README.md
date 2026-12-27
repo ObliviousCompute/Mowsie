@@ -24,6 +24,17 @@ On first launch, Mowsie contacts [**`MrScuttleButtons`**](./Invoke), a Scribe wh
 
 ---
 
-[**`Observer`**](./Observer/) · [**`Relic`**](./Relic/) · [**`Android demo`**](./APK-Observer/) *(simulation only)*
+## Android · ARM64 test app
+
+On [Mowsie.com](https://mowsie.com/), tap **CHEESY** to download the test APK.
+The [Android Observer](./APK-Observer/) uses the same C++ Relic as Linux.
+Opening a profile starts projection to the Shell automatically.
+
+Use test data only. The app has no password. A Quark sends as soon as you
+tap the arrow. Sharing a private Worm still asks before granting access.
+
+---
+
+[**`Observer`**](./Observer/) · [**`Relic`**](./Relic/) · [**`Android build instructions`**](./APK-Observer/#build-the-test-app)
 
 [Apache 2.0](./LICENSE) · [Third-party notices](./THIRD_PARTY.md) · [Unicode license](./Observer/Lens/Charms/UNICODE-LICENSE.txt)

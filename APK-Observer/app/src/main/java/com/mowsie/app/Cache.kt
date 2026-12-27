@@ -35,21 +35,14 @@ internal fun ControlPanel.RefreshPublicQr() {
         if (ActivePublicKeyHex != null) PublicPrefs.edit()
             .putString("PublicKey", ActivePublicKeyHex).apply()
         val Qr = findViewById<MowsieQrView>(R.id.qrPattern)
-        Qr.visibility = if (Authenticated && ExteriorQrExposed && Key != null)
-            android.view.View.VISIBLE else android.view.View.GONE
-        if (Key == null) return
+        Qr.visibility = View.GONE
+        if (!Authenticated || !ExteriorQrExposed || Key == null) return
         val Name = findViewById<TextView>(R.id.identityName).text.toString()
-        val Payload = if (Key == null) {
-            "MOWSIE CONTACT V1\nUnlock to show public key"
-        } else {
-            // This is a REAL deterministic Ed25519 public key, but not yet a Salt address.
-            "MOWSIE PUBLIC KEY V1\n" +
-                "Algorithm: Ed25519\n" +
-                "Derivation: m/0'/0'\n" +
-                "Stash: $Name\n" +
-                "Public Key: $Key"
+        val Payload = ScanProtocol.Recognize("Mowsie:$Name:$Key")?.Text ?: return
+        try {
+            Qr.SetPayload(Payload)
+            Qr.visibility = View.VISIBLE
         }
-        try { findViewById<MowsieQrView>(R.id.qrPattern).SetPayload(Payload) }
         catch (_: WriterException) {
             Toast.makeText(this, "Unable to generate public key QR", Toast.LENGTH_LONG).show()
         }

@@ -221,8 +221,10 @@ void Refract::Greet(std::span<const Core::Byte> bytes,const Origin& from){
     const auto now=Prism::Clock::now();
     auto& probes=prism.BlinkProbes;
     Prism::Expire(probes,now);
-    if(!prism.ScribeAt(from,now) || prism.Live(target,now) || probes.contains(target))return;
+    const auto* source=prism.ScribeAt(from,now);
+    if(!source || prism.ShellBlocked(*source) || prism.Live(target,now) || probes.contains(target))return;
     if(prism.Size(now)+probes.size()>=prism.OriginLimit)return;
+    prism.Renew(from,now);
     probes[target]=now+Prism::Discovery;
     Announce(target);
 }

@@ -74,7 +74,6 @@ namespace Mowsie {
         const double rx=static_cast<double>(TotalRates.Rx),tx=static_cast<double>(TotalRates.Tx);
         smooth(DisplayedRates,rx,tx);
         approach(CpuLoad,CpuTarget);
-        approach(ScribeLoad,ScribeTarget);
         const double scale=std::max(1.0,tx>0?tx:rx);
         // A shared, slowly releasing peak makes ordinary heartbeat traffic visible.
         const double release=std::exp(-std::max(0.0,dt)/FluxSeconds<4>);
@@ -109,7 +108,7 @@ namespace Mowsie {
         if(Udp && TraceOpen && Relic::Hex::Due(NextTraceReport,now,Flux<4>)){
             const auto& traffic=Udp->TrafficTotals();
             MatrixAppend("LOCAL "+std::string(Geometry.ScribeOn()?"Scribe":"Mowsie")+" "+Bind+":"+std::to_string(Listen)+
-                " Shell="+std::to_string(Geometry.PinnedShards().size())+" Facets="+std::to_string(Geometry.FacetCount()));
+                " Shell="+std::to_string(Geometry.Shell().size())+" Facets="+std::to_string(Geometry.FacetCount()));
             MatrixAppend("RX "+std::to_string(traffic.Rx)+" pkts/"+std::to_string(traffic.RxBytes)+" B TX "+std::to_string(traffic.Tx)+
                 " pkts/"+std::to_string(traffic.TxBytes)+" B Drop="+std::to_string(traffic.Drops)+" Err="+std::to_string(traffic.Errors));
             const auto limit=Settings.RelayBytesPerSecond;
@@ -124,7 +123,6 @@ namespace Mowsie {
         }
         if(sample){
             LastSample=now;
-            ScribeTarget=Geometry.Saturation();
             // Genuine host CPU utilization, sampled alongside network.
             std::ifstream proc("/proc/stat");
             std::string cpu;std::uint64_t user=0,nice=0,system=0,idle=0,io=0,irq=0,soft=0,steal=0;
@@ -167,7 +165,7 @@ namespace Mowsie {
     std::vector<Core::Key> Interface::Keys(bool selectedOnly) const {
         std::vector<Core::Key> out;
         for(const auto& key:Geometry.Scribes())
-            if(!selectedOnly||Geometry.Selected(key))out.push_back(key);
+            if(!selectedOnly||Geometry.Reserved(key))out.push_back(key);
         return out;
     }
 

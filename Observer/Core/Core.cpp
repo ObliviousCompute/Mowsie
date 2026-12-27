@@ -211,17 +211,21 @@ namespace Mowsie {
 
 
 void Interface::TraceEnter(){
-    if(Selection<1||Selection>5)return;
+    if(Selection<1||Selection>TraceControls)return;
     if(Selection==3){
         MatrixLeave();Selection=3;AlignFlashUntil=Clock::now()+Flux<5>;return;
     }
     const int i=Selection-1;
     if(!TraceEditing){
-        const int values[]={static_cast<int>(Settings.Origins),Settings.Dust,0,Settings.Tails,static_cast<int>(Settings.Shards)};
+        const int values[]={static_cast<int>(Settings.Origins),Settings.Dust,0,Settings.Tails,static_cast<int>(Settings.Shards),static_cast<int>(Geometry.ShellCapacity())};
         TraceNumber.Begin(values[i]);TraceEditing=true;return;
     }
     const int value=TraceNumber.Value(TraceMin[i],TraceMax[i]);
     switch(Selection){
+        case 6:
+            try{SetShellCapacity(static_cast<std::size_t>(value));TraceEditing=false;}
+            catch(const std::exception& e){MatrixAppend(e.what());}
+            return; // Saved in [Shell], not [Compute].
         case 1: Settings.Origins=value;Geometry.SetOriginCapacity(value);break;
         case 5: Settings.Shards=value;Geometry.SetShardCapacity(value);WireFocus.ResizeSet(value);break;
         case 2: Settings.Dust=value;WireFocus.SetDustWindow(value);break;
@@ -287,7 +291,8 @@ void Interface::CopyMatrixLog(){
 void Interface::RenderTrace(Canvas& c){
         using T=Canvas::Tone;
         constexpr int x=1,y=4,frameY=y+3,buttonWidth=11;
-        const int w=c.Width,bottom=c.Height,first=Canvas::CenterX(w)-27;
+        constexpr int groupWidth=TraceControls*buttonWidth;
+        const int w=c.Width,bottom=c.Height,first=(w-groupWidth)/2+1;
         const auto now=Clock::now();
         const bool flash=now<TraceFlashUntil;
         const bool inside=flash||(InPage&&FieldMatrixFocus==2);
@@ -295,9 +300,9 @@ void Interface::RenderTrace(Canvas& c){
         c.TopNotch(frameY,"  Trace  ",flash||(InPage&&FieldMatrixFocus==1),
                    inside?T::Primary:T::HeaderBorder,25);
         Window::Inset(c,y,x,first-x,Palette::SecondaryBorder);
-        Window::Inset(c,y,first+55,w-first-54,Palette::SecondaryBorder);
-        constexpr std::string_view labels[]={"Origins","Dust","Align","Tails","Shards"};
-        for(int i=0;i<5;++i){
+        Window::Inset(c,y,first+groupWidth,w-first-groupWidth+1,Palette::SecondaryBorder);
+        constexpr std::string_view labels[TraceControls]={"Origins","Dust","Align","Tails","Shards","Scribes"};
+        for(int i=0;i<TraceControls;++i){
             const bool active=InPage&&!FieldMatrixFocus&&Selection==i+1;
             const bool editing=active&&TraceEditing;
             const bool aligned=i==2&&now<AlignFlashUntil;

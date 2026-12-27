@@ -53,10 +53,52 @@ bool Attune::SetFacetInterest(const Core::Key& arc,Relic::Mode state,std::string
     auto& prism=Geometry;
     if(!prism.Contains(arc) && WireFocus.SlotOverrides().contains(arc)){WireFocus.ForgetSlots(arc);}
     prism.SetName(arc,std::move(name));
+    const auto prior=prism.State(arc);
+    const bool reserved=prism.Reserved(arc);
+    const auto previousSeats=prism.TransientSeats;
     prism.SetInterest(arc,state);
     if(state==Mode::Retained && Udp && !Custody.OwnsKey(arc) && !Geometry.Resolved(arc))Udp->Request(std::span<const Core::Key>(&arc,1));
     if(state==Mode::Transient && Geometry.HasField(arc) && !Geometry.ShouldRetain(arc))SaveSingularity(arc);
-    return SaveGeometry();
+    if(SaveGeometry()){
+        if(prism.Classification(arc)==FacetKind::Scribe)prism.RefreshShell(Prism::Clock::now());
+        return true;
+    }
+    prism.TransientSeats=previousSeats;
+    prism.SetInterest(arc,prior);
+    if(reserved)prism.Facets.at(arc).ShellMode=Mode::Retained;
+    return false;
+}
+void Attune::SetReservation(const Core::Key& arc,bool reserve){
+    SetShellInterest(arc,reserve?Mode::Retained:Mode::Transient);
+}
+void Attune::SetShellInterest(const Core::Key& arc,Mode state){
+    auto& p=Geometry;
+    if(!p.Contains(arc) || p.Classification(arc)!=FacetKind::Scribe ||
+       p.Blocked(arc) || Custody.OwnsKey(arc))throw std::runtime_error("Choose an unblocked Scribe.");
+    auto& f=p.Facets.at(arc);
+    const auto priorShell=f.ShellMode;
+    if(priorShell==state)return;
+    const bool reserve=state==Mode::Retained;
+    if(reserve && p.PinnedShards().size()>=p.ShellCapacity())
+        throw std::runtime_error("All Shell seats are chosen.");
+    const auto prior=f.Flag;
+    if(reserve)p.SetInterest(arc,Mode::Retained);
+    f.ShellMode=state;
+    if(!SaveGeometry()){
+        p.SetInterest(arc,prior);f.ShellMode=priorShell;
+        throw std::runtime_error("Cannot save Shell.");
+    }
+    p.RefreshShell(Prism::Clock::now());
+    NextHeartbeat=Time::min();
+}
+void Attune::SetShellCapacity(std::size_t count){
+    if(count<1 || count>Prism::MaxShell)throw std::runtime_error("Choose 1 to 10 Shell seats.");
+    if(count<Geometry.PinnedShards().size())throw std::runtime_error("Release a chosen Scribe first.");
+    const auto prior=Geometry.ShellLimit;
+    Geometry.ShellLimit=count;
+    if(!SaveGeometry()){Geometry.ShellLimit=prior;throw std::runtime_error("Cannot save Shell size.");}
+    Geometry.RefreshShell(Prism::Clock::now());
+    NextHeartbeat=Time::min();
 }
 void Attune::SetFieldSlots(const Core::Key& arc,std::size_t count){
     if(!Geometry.Contains(arc))return;
@@ -64,7 +106,7 @@ void Attune::SetFieldSlots(const Core::Key& arc,std::size_t count){
     SaveGeometry();
 }
 void Attune::Contact(const Core::Key& key){
-    if(!Udp || Geometry.Blocked(key))return;
+    if(!Udp || Geometry.Blocked(key) || Geometry.ShellBlocked(key))return;
     const auto endpoint=Geometry.ScribeEndpoint(key);if(!endpoint)return;
     Udp->Announce(*endpoint);
     Udp->Request(Interests(),std::span<const Origin>(&*endpoint,1));
@@ -72,6 +114,7 @@ void Attune::Contact(const Core::Key& key){
 void Attune::OpenNetwork(const std::string& bind,std::uint16_t port){
     Udp=std::make_unique<Relic::Refract>(bind,port,WireFocus);
     Udp->Attach(Geometry);
+    NextHeartbeat=Time::min();
 }
 void Attune::ServiceInterests(Time now){
     for(const auto& field:Geometry.FieldArcs())if(Geometry.State(field)==Mode::Transient && Geometry.ShouldRetain(field))Geometry.SetInterest(field,Mode::Retained);

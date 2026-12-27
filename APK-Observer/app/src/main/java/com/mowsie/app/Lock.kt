@@ -450,9 +450,13 @@ internal fun ControlPanel.InstallLock(LogoToggle: FrameLayout, RecoveryPanel: Li
         fun WarpTo(Mode: ChamberMode) = WarpChange { SelectChamber(Mode) }
         // Every recognized Mowsie QR opens a non-authoritative demo composer.
         // Only public identity information travels from scanner to UI.
-        Chamber.Scanner.OnRecognized = { Identity ->
+        Chamber.Scanner.OnRecognized = OnScan@{ Identity ->
             if (Authenticated && Chamber.Mode == ChamberMode.Scan && !FieldTransitioning) {
                 val Name = findViewById<TextView>(R.id.identityName).text.toString()
+                if (Identity.Kind != "Mowsie") {
+                    SelectChamber(ChamberMode.Fields)
+                    return@OnScan
+                }
                 val SelectedField = PulpData.Fields.firstOrNull {
                     it.Name == FieldWheel.CurrentField.Name
                 } ?: PulpData.Fields[2]

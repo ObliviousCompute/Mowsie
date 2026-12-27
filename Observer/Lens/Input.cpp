@@ -78,7 +78,7 @@ namespace Mowsie {
                 if(it->Selection==25){
                     FieldMatrixFocus=1;Selection=0;CopyMatrixLog();return;
                 }
-                if(it->Selection>=1&&it->Selection<=5){
+                if(it->Selection>=1&&it->Selection<=TraceControls){
                     if(traceEditing&&Selection==it->Selection){
                         TraceEditing=true;
                         if(it->Caret)Runes{TraceNumber.Text,TraceNumber.Cursor}.Place(it->Caret,column);
@@ -127,7 +127,7 @@ namespace Mowsie {
                 if(Tab==0){
                     if(it->Selection==24||it->Selection>=100){
                         Selection=it->Selection;
-                        drill(alreadySelected);
+                        drill(Selection>=100 || alreadySelected);
                         return;
                     }
                     if(it->Selection==25){

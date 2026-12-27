@@ -13,8 +13,10 @@ namespace Mowsie {
             if(!Geometry.Blocked(key))rows.push_back({key});
         }
         std::stable_sort(rows.begin(),rows.end(),[&](const auto& a,const auto& b){
-            const bool sx=Geometry.Selected(a.Signed),sy=Geometry.Selected(b.Signed);
+            const bool sx=Geometry.Reserved(a.Signed),sy=Geometry.Reserved(b.Signed);
             if(sx!=sy)return sx>sy;
+            const bool bx=Geometry.ShellBlocked(a.Signed),by=Geometry.ShellBlocked(b.Signed);
+            if(bx!=by)return !bx;
             {
                 const auto rate=[&](const auto& key){const auto it=ScribeRank.find(key);return it==ScribeRank.end()?0ul:it->second;};
                 if(rate(a.Signed)!=rate(b.Signed))return rate(a.Signed)>rate(b.Signed);
@@ -54,12 +56,10 @@ namespace Mowsie {
         const auto chosen=rows[static_cast<std::size_t>(index)];
         {
             const auto key=chosen.Signed;
-            const auto* it=Geometry.NameFor(key);
-            if(!it)return;
             try{
-                const auto state=Geometry.State(key);
-                SetFacetInterest(key,state==Relic::Mode::Retained?Relic::Mode::Transient:Relic::Mode::Retained,*it);
-                NextHeartbeat=Clock::time_point::min();
+                const auto next=Geometry.Reserved(key)?Relic::Mode::Blocked:
+                    Geometry.ShellBlocked(key)?Relic::Mode::Transient:Relic::Mode::Retained;
+                SetShellInterest(key,next);
                 ShellFlashSelection=Selection;ShellFlashUntil=Clock::now()+Flux<6>;
             }catch(const std::exception& e){Note(e.what());}
             return;
@@ -95,7 +95,10 @@ namespace Mowsie {
         const bool heartbeatFlash=ShellFlashSelection==24&&Clock::now()<ShellFlashUntil;
         c.Panel(4,6,"",heartbeatFocused||heartbeatFlash);
         const auto ownName=ClipCells(Settings.MowsieName,16);
-        const auto load=PercentText(ScribeLoad);
+        // This meter shows our chosen + transient occupancy. The heartbeat
+        // still advertises Origin saturation, not this Observer's seat budget.
+        const auto load=PercentText(100.0*static_cast<double>(Geometry.Shell().size()) /
+                                    static_cast<double>(Geometry.ShellCapacity()));
         const int half=std::min(centerColumn-20,c.Width-16-centerColumn);
         std::string arc=Custody.PublicArc()?Core::Hex(*Custody.PublicArc()):std::string{};
         int arcX=Canvas::CenterX(c.Width,static_cast<int>(arc.size()));
@@ -145,8 +148,8 @@ namespace Mowsie {
             const auto shown=ClipCells(name,ShellView::NameCells);
             const int nameX=ShellView::NameStart(centerColumn,CellMetrics::ScreenCells(shown));
             c.Target(nameLeft,y,nameRight,y,100+ShellScroll+index,true);
-            // The selection flash exposes the new pin state before focus returns.
-            const auto mark=Geometry.Selected(entry.Signed)?Canvas::ScribeMark::Pinned:Canvas::ScribeMark::Unpinned;
+            const auto mark=Geometry.Reserved(entry.Signed)?Canvas::ScribeMark::Pinned:
+                Geometry.ShellBlocked(entry.Signed)?Canvas::ScribeMark::Blocked:Canvas::ScribeMark::Unpinned;
             c.PutScribe(y,nameX,shown,entry.Signed.front(),mark,focused);
             const auto meter=ScribeMeters.find(entry.Signed);
             drawTraffic(y,meter==ScribeMeters.end()?Meter{}:meter->second);

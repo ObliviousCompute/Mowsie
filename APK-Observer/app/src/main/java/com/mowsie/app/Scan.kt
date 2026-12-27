@@ -30,7 +30,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ZXing core, which Mowsie already uses for QR generation, does the decoding.
  * The preview is always stopped when the chamber is hidden or the app locks. */
 @Suppress("DEPRECATION")
-internal class ScanPage(private val Host: ControlPanel) : FrameLayout(Host), TextureView.SurfaceTextureListener {
+internal class ScanPage(private val Host: android.app.Activity, private val allowed: () -> Boolean) : FrameLayout(Host), TextureView.SurfaceTextureListener {
+    private fun android.app.Activity.Dp(n: Float) = n * resources.displayMetrics.density
+    private fun android.app.Activity.Dp(n: Int) = (Dp(n.toFloat()) + 0.5f).toInt()
     companion object { const val PermissionCode = 771 }
     var OnRecognized: ((ScanIdentity) -> Unit)? = null
     // A TextureView preserves the camera's actual aspect ratio. Unlike a
@@ -39,12 +41,12 @@ internal class ScanPage(private val Host: ControlPanel) : FrameLayout(Host), Tex
     private val Viewfinder = FrameLayout(Host).apply {
         background = GradientDrawable().apply {
             setColor(Color.parseColor("#122334"))
-            cornerRadius = Host.Dp(29).toFloat()
+            cornerRadius = Host.Dp(PRISM_RADIUS_DP).toFloat()
         }
         clipToOutline = true
         isClickable = true
         isFocusable = true
-        contentDescription = "Scan a Mowsie identity. Tap to paste a copied QR."
+        contentDescription = "Scan a Mowsie, Field or Worm. Tap to paste a copied QR."
         setOnClickListener { PasteQrImage() }
     }
     private var PreviewWidth = 0
@@ -119,13 +121,13 @@ internal class ScanPage(private val Host: ControlPanel) : FrameLayout(Host), Tex
         })
     }
 
-    fun Enter() {
+    fun Enter(ask: Boolean = true) {
         Shown = true
         Delivered = false
         Status.text = ""
         if (Host.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             Status.text = "Camera permission required"
-            Host.requestPermissions(arrayOf(Manifest.permission.CAMERA), PermissionCode)
+            if (ask) Host.requestPermissions(arrayOf(Manifest.permission.CAMERA), PermissionCode)
         } else StartCamera()
     }
 
@@ -158,7 +160,7 @@ internal class ScanPage(private val Host: ControlPanel) : FrameLayout(Host), Tex
     }
 
     private fun StartCamera() {
-        if (!Shown || !Preview.isAvailable || !Host.Authenticated || CameraDevice != null ||
+        if (!Shown || !Preview.isAvailable || !allowed() || CameraDevice != null ||
             Host.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
         try {
             val Back = (0 until Camera.getNumberOfCameras()).firstOrNull { Index ->
@@ -260,21 +262,34 @@ internal class ScanPage(private val Host: ControlPanel) : FrameLayout(Host), Tex
         return null
     }
 
-    private fun PasteQrImage() {
+    fun PasteQrImage() {
         if (!Shown || Delivered) return
         val Clipboard = Host.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val Item = Clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-        if (Item?.uri == null) { Status.text = "No QR image copied"; return }
+        if (Item?.uri == null) {
+            val Ref = Item?.text?.toString()?.let(ScanProtocol::Recognize)
+            if (Ref == null) Status.text = "Copy a Mowsie, Field or Worm QR or text"
+            else Deliver(Ref)
+            return
+        }
         try {
             val Uri = Item.uri
             val Bytes = Host.contentResolver.openInputStream(Uri)?.use { Stream ->
                 // A bounded stream is decoded once, below, with downsampling.
-                val Image = Stream.readBytes()
-                if (Image.size <= 8_000_000) Image else null
+                val Out = java.io.ByteArrayOutputStream()
+                val Buffer = ByteArray(16384)
+                while (true) {
+                    val Count = Stream.read(Buffer)
+                    if (Count < 0) break
+                    if (Out.size() + Count > 8_000_000) return@use null
+                    Out.write(Buffer, 0, Count)
+                }
+                Out.toByteArray()
             } ?: run { Status.text = "Unable to read QR image"; return }
             val Options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(Bytes, 0, Bytes.size, Options)
-            val Scale = maxOf(1, maxOf(Options.outWidth, Options.outHeight) / 1300)
+            var Scale = 1
+            while (maxOf(Options.outWidth, Options.outHeight) / Scale > 1600) Scale *= 2
             val Bitmap = BitmapFactory.decodeByteArray(Bytes, 0, Bytes.size,
                 BitmapFactory.Options().apply { inSampleSize = Scale })
                 ?: run { Status.text = "Unable to read QR image"; return }
@@ -291,13 +306,13 @@ internal class ScanPage(private val Host: ControlPanel) : FrameLayout(Host), Tex
                         ScanProtocol.Recognize(Result)?.let { Deliver(it); return }
                     } catch (_: Exception) { /* Try the opposite contrast. */ }
                 }
-                Status.text = "Not a Mowsie public QR"
+                Status.text = "Use a Mowsie, Field or Worm QR"
             } finally { Bitmap.recycle() }
-        } catch (_: Exception) { Status.text = "No readable Mowsie QR" }
+        } catch (_: Exception) { Status.text = "No readable QR" }
     }
 
     private fun Deliver(Identity: ScanIdentity) {
-        if (!Shown || Delivered || !Host.Authenticated) return
+        if (!Shown || Delivered || !allowed()) return
         Delivered = true
         StopCamera()
         OnRecognized?.invoke(Identity)

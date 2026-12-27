@@ -19,6 +19,10 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/file.h>
+#ifdef __ANDROID__
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#endif
 #include <unistd.h>
 #include "Relic/Shell/Prism/Prism.hpp"
 #include <ctime>
@@ -91,8 +95,15 @@ void Crumb::Create(const std::filesystem::path& file,const Entropy& entropy,std:
         WriteAll(fd.Value,out);
         if(::fsync(fd.Value)!=0)throw std::runtime_error("Crumb vault fsync failed");
         if(Exists(file))throw std::runtime_error("Crumb vault appeared during creation");
+#ifdef __ANDROID__
+        // App-private Android storage can forbid hard links. Publish the synced
+        // file atomically without replacing an existing identity, or fail closed.
+        if(::syscall(SYS_renameat2,AT_FDCWD,temp.c_str(),AT_FDCWD,file.c_str(),RENAME_NOREPLACE)!=0)
+            throw std::runtime_error("Crumb vault commit failed");
+#else
         if(::link(temp.c_str(),file.c_str())!=0)throw std::runtime_error("Crumb vault commit failed");
         ::unlink(temp.c_str());
+#endif
     }catch(...){::unlink(temp.c_str());throw;}
 }
 Crumb::Entropy Crumb::Unlock(const std::filesystem::path& file,std::string_view password){

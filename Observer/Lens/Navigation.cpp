@@ -47,7 +47,7 @@ namespace Mowsie {
         if(Tab==3) {FieldArrow(true,right);return;}
         if(Tab==2){NavigatePortalHorizontal(right);return;}
         if(Tab!=0)return;
-        if(TraceOpen&&!FieldMatrixFocus)Selection=std::clamp(Selection+(right?1:-1),1,5);
+        if(TraceOpen&&!FieldMatrixFocus)Selection=std::clamp(Selection+(right?1:-1),1,TraceControls);
     }
 
 

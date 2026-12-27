@@ -21,7 +21,7 @@ internal class Chamber(
         private set
 
     val PeersWheel = MakePeersPage(Context)
-    val Scanner = ScanPage(Context)
+    val Scanner = ScanPage(Context) { Context.Authenticated }
     val Transfer = TransferPage(Context)
     val LanternsWheel = MakeLanternsPage(Context)
     private val Pages = mapOf(

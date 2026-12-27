@@ -124,6 +124,20 @@ public:
     Prism(const Prism&)=delete;
     Prism& operator=(const Prism&)=delete;
     bool Selected(const Core::Key& key) const {return (!SelfArc || key!=*SelfArc) && State(key)==Mode::Retained && Classification(key)==FacetKind::Scribe;}
+    // Merit retains an identity. A local reservation additionally holds a
+    // seat. Automatic seats are a projection, never a profile preference.
+    struct Seat {
+        Core::Key Arc;
+        std::optional<Origin> Route;
+        bool Reserved, Live;
+    };
+    static constexpr std::size_t DefaultShell=5, MaxShell=10;
+    bool Reserved(const Core::Key& key) const;
+    bool ShellBlocked(const Core::Key& key) const;
+    // Optional legacy policy; both Observers now use the stored seat limit.
+    void UseOriginsForShell(){ShellUsesOrigins=true;}
+    std::size_t ShellCapacity() const {return ShellUsesOrigins?OriginLimit:ShellLimit;}
+    std::vector<Seat> Shell(Time now=Clock::now()) const;
     std::vector<Core::Key> PinnedShards() const;
     std::size_t SetCapacity() const {return ShardLimit;}
     bool SaveMemory(const std::filesystem::path& file) const;
@@ -270,6 +284,8 @@ private:
     struct Facet {
         std::string Text;
         Mode Flag=Mode::Transient;
+        Mode ShellMode=Mode::Transient;
+        std::optional<Origin> LastRoute;
         FacetKind Kind=FacetKind::Unknown;
         Time Line=Time::min();
         Seed List;
@@ -278,6 +294,13 @@ private:
         std::set<Origin> Remembered;
         Data Type;
     };
+    // The last automatic occupants, not a second lease or a Merit flag.
+    std::vector<Core::Key> TransientSeats;
+    void RefreshShell(Time now);
+    bool ShellUsesOrigins=false;
+    std::size_t ShellLimit=DefaultShell;
+    bool RenewOrigin(const Origin& origin,Time now);
+    std::optional<Origin> LiveRoute(const Facet& facet,Time now) const;
     std::size_t OriginLimit=DefaultOriginLimit, ShardLimit=1;
     Time DirectoryDue=Time::max();
     void MarkDirectory(Time now){if(DirectoryDue==Time::max())DirectoryDue=Custody.Incremental()?now:now+Hex::Flux<5>;}

@@ -52,11 +52,17 @@ bool Attune::Recite() const {
         out<<(Custody.Indexed?"[Glyph]\n":"[Stasis]\n")<<Core::Hex(GlyphID)<<"\n[Compute]\n"<<ComputeRows;
         if(!ComputeRows.empty() && ComputeRows.back()!='\n')out<<'\n';
     }
-    out<<"[Photons]\n"<<PhotonRows<<"[Scribes]\n";
+    out<<"[Photons]\n"<<PhotonRows;
+    if(!GlassAccent.empty())out<<"[Glass]\nAccent:"<<GlassAccent<<'\n';
+    out<<"[Scribes]\n";
     for(const auto& [arc,f]:Geometry.Facets){
         if(Custody.OwnsKey(arc)||Geometry.Classification(arc)==FacetKind::Field)continue;
-        for(const auto& origin:f.Remembered)
+        const auto write=[&](const Origin& origin){
             out<<"Scribe:"<<f.Text<<':'<<Core::Hex(arc)<<':'<<origin.Text()<<'\n';
+        };
+        // Last recorded route is the dormant fallback on re-open.
+        for(const auto& origin:f.Remembered)if(f.LastRoute!=origin)write(origin);
+        if(f.LastRoute && f.Remembered.contains(*f.LastRoute))write(*f.LastRoute);
     }
     for(const auto& endpoint:Geometry.Bootstrap)
         out<<"Bootstrap:"<<endpoint.Text()<<'\n';
@@ -82,6 +88,10 @@ bool Attune::Recite() const {
            (f.Remembered.empty()||f.Kind==FacetKind::Scribe))continue;
         out<<state<<' '<<type<<' '<<Core::Hex(arc)<<' '<<WireFocus.Slots(arc)<<'\n';
     }
+    out<<"[Shell]\nSlots:"<<Geometry.ShellLimit<<'\n';
+    for(const auto& seat:Geometry.Shell())
+        out<<(seat.Reserved?"Reserved:":"Transient:")<<Core::Hex(seat.Arc)<<'\n';
+    for(const auto& arc:Geometry.Scribes())if(Geometry.ShellBlocked(arc))out<<"Excluded:"<<Core::Hex(arc)<<'\n';
     try{Custody.CommitProfile(out.str());return true;}
     catch(const std::exception& e){std::cerr<<"Invoke: "<<e.what()<<'\n';return false;}
 }
@@ -95,12 +105,69 @@ bool Attune::SaveGeometry() const {
     if(Portable())return Recite();
     return DexFile.empty() || (Recite() && Geometry.SaveMemory(DexFile.parent_path()/"Prism"));
 }
+bool Attune::ValidAccent(std::string_view value){
+    if(value.size()!=7 || value.front()!='#')return false;
+    unsigned rgb=0;
+    const auto end=value.data()+value.size();
+    const auto result=std::from_chars(value.data()+1,end,rgb,16);
+    return result.ec==std::errc{} && result.ptr==end;
+}
+std::map<Core::Key,Attune::StockScribe> Attune::StockScribes() const {
+    std::map<Core::Key,StockScribe> out;
+    for(const auto& key:Geometry.Scribes()){
+        const auto& f=Geometry.Facets.at(key);
+        if(f.Flag==Mode::Retained && !f.Remembered.empty())
+            out.emplace(key,StockScribe{f.Text,f.Remembered,Geometry.Reserved(key)});
+    }
+    return out;
+}
+bool Attune::PinStockScribe(const Core::Key& arc,const StockScribe& scribe){
+    // Opt-in only. Never overwrite an existing label, block, or unpin.
+    if(Geometry.Contains(arc) || Custody.OwnsKey(arc) || scribe.Routes.empty() ||
+       Geometry.FacetCount()>=Prism::FacetLimit ||
+       (scribe.Reserved && Geometry.PinnedShards().size()>=Geometry.ShellCapacity()))return false;
+    Geometry.SetName(arc,scribe.Name);
+    auto& f=Geometry.Facets.at(arc);
+    f.Kind=FacetKind::Scribe;
+    f.Remembered=scribe.Routes;
+    f.ShellMode=scribe.Reserved?Mode::Retained:Mode::Transient;
+    Geometry.SetInterest(arc,Mode::Retained);
+    if(Recite()){
+        Geometry.RefreshShell(Prism::Clock::now());
+        NextHeartbeat=Time::min();
+        return true;
+    }
+    Geometry.Facets.erase(arc);
+    return false;
+}
 void Attune::ParseProfile(std::string_view profile){
     std::istringstream in{std::string(profile)};
     std::string line,section;
+    bool hasShell=false;
+    std::set<Core::Key> reservations,exclusions;
+    std::vector<Core::Key> transients;
     while(std::getline(in,line)){
         if(line.empty()||line[0]=='#')continue;
-        if(line[0]=='['){section=line;continue;}
+        if(line[0]=='['){section=line;if(section=="[Shell]")hasShell=true;continue;}
+        if(section=="[Shell]"){
+            if(line.starts_with("Slots:")){
+                std::size_t n=0;
+                const auto end=line.data()+line.size();
+                const auto parsed=std::from_chars(line.data()+6,end,n);
+                if(parsed.ec==std::errc{} && parsed.ptr==end && n>=1 && n<=Prism::MaxShell)Geometry.ShellLimit=n;
+            }else if(line.starts_with("Transient:")){
+                const auto bytes=FromHex(line.substr(10));
+                if(bytes && bytes->size()==32 && transients.size()<Prism::MaxShell){
+                    const auto key=Prism::Prefix(*bytes);
+                    if(std::ranges::find(transients,key)==transients.end())transients.push_back(key);
+                }
+            }else if(line.starts_with("Reserved:") || line.starts_with("Excluded:")){
+                const auto bytes=FromHex(line.substr(9));
+                auto& keys=line.starts_with("Excluded:")?exclusions:reservations;
+                if(bytes && bytes->size()==32)keys.insert(Prism::Prefix(*bytes));
+            }
+            continue;
+        }
         if(Portable() && (section=="[Stasis]" || section=="[Glyph]")){
             const auto id=FromHex(line);
             if(!id || id->size()!=GlyphID.size() || GlyphID!=Core::Key{})
@@ -109,6 +176,11 @@ void Attune::ParseProfile(std::string_view profile){
         }
         if(Portable() && section=="[Compute]"){ComputeRows+=line+'\n';continue;}
         if(section=="[Photons]"){PhotonRows+=line+'\n';continue;}
+        if(section=="[Glass]"){
+            if(line.starts_with("Accent:") && ValidAccent(std::string_view(line).substr(7)))
+                GlassAccent=line.substr(7);
+            continue;
+        }
         if(section=="[Scribes]"&&(line.starts_with("Scribe:")||line.starts_with("Bootstrap:"))){
             const auto port=line.rfind(':'),host=line.rfind(':',port-1);
             if(host==std::string::npos||host<=7||host+1>=port)continue;
@@ -126,7 +198,7 @@ void Attune::ParseProfile(std::string_view profile){
             if(!item||Custody.OwnsKey(item->Address))continue;
             Geometry.SetName(item->Address,item->Name);
             auto& f=Geometry.Facets.at(item->Address);
-            f.Kind=FacetKind::Scribe;f.Remembered.insert(*origin);
+            f.Kind=FacetKind::Scribe;f.Remembered.insert(*origin);f.LastRoute=*origin;
             Geometry.SetInterest(item->Address,Mode::Retained);
         }else if(section=="[Roster]"){
             const auto item=DecodeShared(line);if(!item)continue;
@@ -152,17 +224,37 @@ void Attune::ParseProfile(std::string_view profile){
             }
         }
     }
+    // Older profiles and the shared stock template used one pin for both.
+    // Apply only after [Interests] has restored unpins and blocks.
+    std::size_t count=0;
+    for(const auto& key:Geometry.Scribes()){
+        auto& f=Geometry.Facets.at(key);
+        const bool reserve=Geometry.Selected(key) && !Custody.OwnsKey(key) &&
+            (!hasShell || reservations.contains(key));
+        f.ShellMode=exclusions.contains(key)?Mode::Blocked:reserve?Mode::Retained:Mode::Transient;
+        if(f.ShellMode==Mode::Retained)++count;
+    }
+    // Never silently evict older reservations when upgrading a large roster.
+    Geometry.ShellLimit=std::max(count,Geometry.ShellLimit);
+    Geometry.TransientSeats=std::move(transients);
+    Geometry.RefreshShell(Prism::Clock::now());
+}
+// Desktop supplies the public file; Android supplies its exact packaged bytes.
+// OpenInvoke already parsed any existing private preferences. Never replay
+// defaults on top of them, including when a later build adds another route.
+void Attune::ConjurePortable(std::string_view seed){
+    if(!Portable() || !Custody.Restoring)throw std::logic_error("Invoke not awaiting restoration");
+    if(Custody.Preferences().empty() && !seed.empty())ParseProfile(seed);
+    const auto fields=RestoreGlyph();
+    Custody.Restoring=false;
+    FinishRestoration(fields);
 }
 void Attune::Conjure(const std::filesystem::path& seed){
     if(Portable()){
-        if(!Custody.Restoring)throw std::logic_error("Invoke already conjured");
         if(Custody.Preferences().empty() && !seed.empty()){
             std::ifstream in(seed);
-            ParseProfile(std::string(std::istreambuf_iterator<char>(in),{}));
-        }
-        const auto fields=RestoreGlyph();
-        Custody.Restoring=false;
-        FinishRestoration(fields);
+            ConjurePortable(std::string(std::istreambuf_iterator<char>(in),{}));
+        }else ConjurePortable({});
         return;
     }
     if(DexFile.empty()){RefreshHeartbeat(false);Bootstrap(seed);return;}

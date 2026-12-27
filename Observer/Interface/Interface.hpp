@@ -32,7 +32,7 @@ struct Interface : Relic::Attune {
     Time LastSample{};
     int RequestedFPS=0; // Optional external display-rate cap, not a poll interval.
     std::uint64_t LastCpuAll=0,LastCpuIdle=0;
-    double CpuLoad=0,CpuTarget=0,ScribeLoad=0,ScribeTarget=0;
+    double CpuLoad=0,CpuTarget=0;
     struct Meter {double Rx=0,Tx=0;};
     Meter TotalMeter,OriginMeter,DisplayedRates;
     double HeaderScale=1024.0;
@@ -208,7 +208,9 @@ struct Interface : Relic::Attune {
     void TraceEnter();
     void RenderTrace(Canvas& c);
     void NavigateTraceVertical(bool down);
-    static constexpr int TraceMin[5]={1,1,0,0,1},TraceMax[5]={999,65536,0,500,32};
+    static constexpr int TraceControls=6;
+    static constexpr int TraceMin[TraceControls]={1,1,0,0,1,1},
+        TraceMax[TraceControls]={999,65536,0,500,32,Relic::Prism::MaxShell};
     // Matrix: 0 outside, 1 frame, 2 selected recorded line.
     int FieldMatrixFocus=0,FieldMatrixLine=-1,FieldMatrixTop=0;
     bool MatrixFrozen=false;

@@ -1,24 +1,37 @@
 package com.mowsie.app
 
-/** Public display identity only. QR structure is validated, not ownership. */
-internal data class ScanIdentity(val Name: String, val PublicKey: String) {
-    val ShortKey get() = "${PublicKey.take(4)}…${PublicKey.takeLast(4)}"
-}
-
-internal object ScanProtocol {
-    fun Recognize(Payload: String): ScanIdentity? {
-        val Lines = Payload.replace("\r", "").lines()
-        if (Lines.firstOrNull() != "MOWSIE PUBLIC KEY V1") return null
-        if (Lines.count { it == "Algorithm: Ed25519" } != 1) return null
-        if (Lines.count { it == "Derivation: m/0'/0'" } != 1) return null
-        val Names = Lines.filter { it.startsWith("Stash: ") }
-        val Keys = Lines.filter { it.startsWith("Public Key: ") }
-        if (Names.size != 1 || Keys.size != 1) return null
-        val Name = Names.single().removePrefix("Stash: ").trim()
-        val Key = Keys.single().removePrefix("Public Key: ").trim()
-        if (Name.isEmpty() || Name.length > 64 || Name.any { java.lang.Character.isISOControl(it) }) return null
-        if (!Key.matches(Regex("[0-9a-fA-F]{64}"))) return null
-        return ScanIdentity(Name, Key.uppercase(java.util.Locale.ROOT))
+/** Public references identify an address; they are not ownership or payment proof. */
+internal data class ScanIdentity(val Kind: String, val Name: String, val PublicKey: String, val Text: String) {
+    val ShortKey get() = shortKey(PublicKey)
+    // A Worm QR locates an existing Worm; it is never a Follow or a Scale.
+    val isLocator get() = Kind=="Worm"
+    fun matches(row:FacetRow) = PublicKey==row.arc && Kind==when(row.kind){
+        "Self","Scribe" -> "Mowsie"
+        else -> row.kind
     }
 }
 
+internal object ScanProtocol {
+    // Phone-only locator for a public routing address. No private material,
+    // message history or changes to Relic's public Facet wire vocabulary.
+    private val locator=Regex("""Worm:([^:\x00-\x1f\x7f]{1,16}):([a-fA-F0-9]{64})""")
+    private fun worm(text:String):ScanIdentity? {
+        val (name,key)=locator.matchEntire(text)?.destructured ?: return null
+        if(name.isBlank() || !TextBudget.fits("",0,0,name,0,name.length,TextBudget.NAME)
+            || key.all{it=='0'})return null
+        val arc=key.lowercase()
+        return ScanIdentity("Worm",name,arc,"Worm:$name:$arc")
+    }
+    fun project(row:FacetRow):ScanIdentity? = if(row.kind=="Worm")
+        worm("Worm:${row.name}:${row.arc}") else Recognize(row.share)?.takeIf{it.matches(row)}
+
+    fun Recognize(Payload: String): ScanIdentity? {
+        if (Payload.length > 1024) return null
+        val trimmed=Payload.trim()
+        if(trimmed.startsWith("Worm:"))return worm(trimmed)
+        val Text = Relic.canonical(Payload.encodeToByteArray()).decodeToString()
+        if (Text.isEmpty()) return null
+        val (Kind, Name, Arc) = Text.split(':', limit = 3)
+        return ScanIdentity(Kind, Name, Arc, Text)
+    }
+}

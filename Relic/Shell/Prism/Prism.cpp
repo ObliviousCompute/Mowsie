@@ -58,7 +58,7 @@ const std::string* Prism::NameFor(const Core::Key& arc) const {
 }
 void Prism::SetOriginCapacity(std::size_t count){
     if(count<1 || count>999)throw std::runtime_error("Origins must be 1..999");
-    OriginLimit=count;TrimOrigins();
+    OriginLimit=count;TrimOrigins();RefreshShell(Clock::now());
 }
 void Prism::Expire(Seed& leases,Time now){
     std::erase_if(leases,[now](const auto& item){return now>=item.second;});
@@ -66,15 +66,22 @@ void Prism::Expire(Seed& leases,Time now){
 void Prism::TrimOrigins(){
     const auto now=Clock::now();
     Expire(Origins,now);
-    // A pinned endpoint is already a live Origin. Pinning changes eviction order, not occupancy.
+    // When the operator shrinks the address budget, keep the routes
+    // actually serving Shell first. No reservation creates a live lease.
     if(Origins.size()>OriginLimit){
-        std::set<Origin> pinned;
+        std::set<Origin> pinned,active,reserved;
+        for(const auto& seat:Shell(now))if(seat.Live && seat.Route){
+            active.insert(*seat.Route);
+            if(seat.Reserved)reserved.insert(*seat.Route);
+        }
         for(const auto& [arc,facet]:Facets)if(facet.Flag==Mode::Retained && (!SelfArc || arc!=*SelfArc))
             for(const auto& [origin,beat]:facet.Heartbeats)if(now<beat.Line)pinned.insert(origin);
-        // Rank once. Tied deadlines evict in Origin order, as in the lease map.
-        std::vector<std::tuple<bool,Time,Origin>> order;
+        std::vector<std::tuple<int,Time,Origin>> order;
         order.reserve(Origins.size());
-        for(const auto& [peer,until]:Origins)order.emplace_back(pinned.contains(peer),until,peer);
+        for(const auto& [peer,until]:Origins){
+            const int rank=reserved.contains(peer)?3:active.contains(peer)?2:pinned.contains(peer)?1:0;
+            order.emplace_back(rank,until,peer);
+        }
         std::ranges::sort(order);
         for(std::size_t i=0;Origins.size()>OriginLimit;++i)Origins.erase(std::get<2>(order[i]));
     }
@@ -87,6 +94,20 @@ bool Prism::Allows(const Origin& origin,Time now) const {
     return origin.Port() && origin.Specified() && (Origins.size()<OriginLimit || Live(origin,now) || Size(now)<OriginLimit);
 }
 bool Prism::Renew(const Origin& origin,Time now){
+    // Existing accepted-packet paths know the UDP source, not the author.
+    // Only extend an established Scribe association, never invent one.
+    if(const auto* arc=ScribeAt(origin,now)){
+        auto& facet=Facets.at(*arc);
+        auto& until=facet.Heartbeats.at(origin).Line;
+        until=std::max(until,now+Reachability);
+        if(facet.LastRoute!=origin && facet.Remembered.contains(origin)){
+            facet.LastRoute=origin;MarkDirectory(now);
+        }
+        Etch(*arc,origin,now);
+    }
+    return RenewOrigin(origin,now);
+}
+bool Prism::RenewOrigin(const Origin& origin,Time now){
     if(!Allows(origin,now))return false;
     if(auto it=Origins.find(origin);it!=Origins.end() && now<it->second){
         it->second=std::max(it->second,now+Reachability);return true;
@@ -99,6 +120,8 @@ void Prism::SetInterest(const Core::Key& arc,Mode state,Time now){
     auto& facet=*Ensure(arc,now,true);
     if(facet.Flag!=state)facet.Line=now+FacetLifetime;
     facet.Flag=state;
+    if(state==Mode::Blocked)std::erase(TransientSeats,arc);
+    if(state!=Mode::Retained && facet.ShellMode==Mode::Retained)facet.ShellMode=Mode::Transient;
 
     if(state==Mode::Blocked)if(auto it=Bevels.find(Diminish(arc));it!=Bevels.end()){
         it->second.Requests.erase(arc);if(it->second.Requests.empty())Bevels.erase(it);
@@ -171,6 +194,7 @@ bool Prism::Sweep(Time now){
     HealCache(now);
     std::erase_if(Bevels,[&](const auto& item){return now>=item.second.Line;});
     Expire(Origins,now);Expire(BlinkProbes,now);Expire(BlinkAnnouncements,now);
+    RefreshShell(now);
     for(auto it=Facets.begin();it!=Facets.end();){
         auto& facet=it->second;
         Expire(facet.List,now);
@@ -182,6 +206,11 @@ bool Prism::Sweep(Time now){
             Data kept;
             if(HasWorm(it->first))kept.WormHead=std::move(facet.Type.WormHead);
             facet.Type=std::move(kept);
+        }
+        // Retain a local Shell exclusion independently of Prism Merit.
+        if(facet.ShellMode==Mode::Blocked ||
+           (facet.Kind==FacetKind::Scribe && std::ranges::find(TransientSeats,it->first)!=TransientSeats.end())){
+            ++it;continue;
         }
         if(facet.Flag==Mode::Transient && now>=facet.Line && !facet.Remembered.empty()){
             facet.Remembered.clear();MarkDirectory(now);
@@ -350,7 +379,7 @@ const Worm* Prism::LocalHead(const Core::Key& arc,Time now) const {
 
 std::vector<Core::Key> Prism::PinnedShards() const {
     std::vector<Core::Key> result;
-    for(const auto& key:Scribes())if(Selected(key))result.push_back(key);
+    for(const auto& key:Scribes())if(Reserved(key))result.push_back(key);
     return result;
 }
 Core::Bytes Heartbeat::Wire() const {
@@ -407,7 +436,7 @@ void Prism::EtchRecipient(const Core::Quark& q){
 std::vector<Origin> Prism::Candidates(Time now) const {
     std::vector<std::tuple<int,unsigned,Origin>> order;
     for(const auto& [arc,facet]:Facets){
-        if(facet.Flag==Mode::Blocked || Custody.OwnsKey(arc))continue;
+        if(facet.Flag==Mode::Blocked || facet.ShellMode==Mode::Blocked || Custody.OwnsKey(arc))continue;
         for(const auto& [origin,beat]:facet.Heartbeats){
             if(!beat.Utilization || *beat.Utilization>=100 || now>=beat.Line || !Live(origin,now))continue;
             const int load=*beat.Utilization;
@@ -429,7 +458,7 @@ bool Prism::ReceiveHeartbeat(const Heartbeat& beat,const Origin& from,Time now){
     if(!beat.Valid() || Blocked(beat.Arc) || Custody.OwnsKey(beat.Arc) || !Allows(from,now))return false;
     auto* facet=Ensure(beat.Arc,now);if(!facet)return false;
     const bool fresh=!HasHeartbeat(beat.Arc,from,now);
-    if(!Renew(from,now))return false;
+    if(!RenewOrigin(from,now))return false;
     BlinkProbes.erase(from);
     std::erase_if(facet->Heartbeats,[&](const auto& e){return now>=e.second.Line || !Origins.contains(e.first);});
     if(!facet->Heartbeats.contains(from) && facet->Heartbeats.size()>=OriginLimit)return false;
@@ -444,11 +473,22 @@ bool Prism::ReceiveHeartbeat(const Heartbeat& beat,const Origin& from,Time now){
     }
     const auto old=facet->Kind;
     if(beat.Utilization){
+        // A changing port should not freeze a Scribe on its first N addresses.
+        if(!facet->Remembered.contains(from) && facet->Remembered.size()>=OriginLimit){
+            const auto stale=std::ranges::find_if(facet->Remembered,[&](const auto& oldRoute){
+                return !HasHeartbeat(beat.Arc,oldRoute,now);
+            });
+            if(stale!=facet->Remembered.end())facet->Remembered.erase(stale);
+        }
         if(facet->Remembered.size()<OriginLimit && facet->Remembered.insert(from).second)MarkDirectory(now);
+        if(facet->Remembered.contains(from) && facet->LastRoute!=from){
+            facet->LastRoute=from;MarkDirectory(now);
+        }
         facet->Kind=FacetKind::Scribe;
-    }else if(!std::ranges::any_of(facet->Heartbeats,[](const auto& h){return h.second.Utilization.has_value();}))
+    }else if(facet->ShellMode==Mode::Transient && !std::ranges::any_of(facet->Heartbeats,[](const auto& h){return h.second.Utilization.has_value();}))
         facet->Kind=FacetKind::Mowsie;
     if(old!=facet->Kind && (facet->Flag!=Mode::Transient||!facet->Remembered.empty()))MarkDirectory(now);
+    if(beat.Utilization || old==FacetKind::Scribe)RefreshShell(now);
     Etch(beat.Arc,from,now);Resolve(beat.Arc,now);
     if(beat.Utilization)for(auto& [arc,value]:Facets)if(value.List.contains(from) && value.Type.WormHead && value.Flag!=Mode::Blocked && value.Type.WormHead->Packet.Live())Etch(arc,from,now);
     return fresh;
@@ -488,38 +528,105 @@ const Core::Key* Prism::ScribeAt(const Origin& origin, Time now) const {
     }
     return nullptr;
 }
-std::optional<Origin> Prism::ScribeEndpoint(const Core::Key& key) const {
-    const auto it=Facets.find(key);if(it==Facets.end() || it->second.Flag==Mode::Blocked)return {};
-    const auto now=Clock::now();
-    for(const auto& [origin,beat]:it->second.Heartbeats)if(beat.Utilization && now<beat.Line && Live(origin,now))return origin;
-    // A pinned last-known coordinate is a contact target, not proof of liveness.
-    // Resolved(), Blink and ScribeAt() still require a live observation.
-    if(Custody.Portable && Selected(key) && !it->second.Remembered.empty())
-        return *it->second.Remembered.begin();
+bool Prism::Reserved(const Core::Key& key) const {
+    const auto it=Facets.find(key);
+    return it!=Facets.end() && it->second.ShellMode==Mode::Retained && Selected(key);
+}
+bool Prism::ShellBlocked(const Core::Key& key) const {
+    const auto it=Facets.find(key);
+    return it!=Facets.end() && it->second.ShellMode==Mode::Blocked;
+}
+std::optional<Origin> Prism::LiveRoute(const Facet& facet,Time now) const {
+    const Origin* newest=nullptr;
+    Time line=now;
+    for(const auto& [origin,beat]:facet.Heartbeats){
+        if(!beat.Utilization || beat.Line<=line || !Live(origin,now))continue;
+        newest=&origin;line=beat.Line;
+    }
+    if(newest)return *newest;
     return {};
+}
+std::optional<Origin> Prism::ScribeEndpoint(const Core::Key& key) const {
+    const auto it=Facets.find(key);
+    if(it==Facets.end() || it->second.Kind!=FacetKind::Scribe || it->second.Flag==Mode::Blocked)return {};
+    if(auto route=LiveRoute(it->second,Clock::now()))return route;
+    // A saved contact target is not evidence of reachability.
+    if((Selected(key) || std::ranges::find(TransientSeats,key)!=TransientSeats.end()) &&
+       !it->second.Remembered.empty())
+        return it->second.LastRoute.value_or(*it->second.Remembered.begin());
+    return {};
+}
+std::vector<Prism::Seat> Prism::Shell(Time now) const {
+    std::vector<Seat> seats;
+    std::vector<std::tuple<int,unsigned,Origin,Core::Key>> eligible;
+    for(const auto& [arc,f]:Facets){
+        if(f.Kind!=FacetKind::Scribe || f.Flag==Mode::Blocked || f.ShellMode==Mode::Blocked || Custody.OwnsKey(arc) ||
+           (SelfArc && arc==*SelfArc))continue;
+        const auto route=LiveRoute(f,now);
+        if(f.ShellMode==Mode::Retained){
+            auto target=route;
+            if(!target && !f.Remembered.empty())target=f.LastRoute.value_or(*f.Remembered.begin());
+            seats.push_back({arc,target,true,route.has_value()});
+        }else if(route){
+            const int load=*f.Heartbeats.at(*route).Utilization;
+            if(load<100)eligible.emplace_back(std::abs(load-50),load,*route,arc);
+        }
+    }
+    std::ranges::sort(eligible);
+    for(const auto& candidate:eligible){
+        if(seats.size()>=ShellCapacity())break;
+        seats.push_back({std::get<3>(candidate),std::get<2>(candidate),false,true});
+    }
+    // Live challengers take precedence. Only an actual previous occupant
+    // can fill a gap from its last route. Never revive a live but full peer.
+    for(const auto& arc:TransientSeats){
+        if(seats.size()>=ShellCapacity())break;
+        const auto it=Facets.find(arc);
+        if(it==Facets.end())continue;
+        const auto& f=it->second;
+        if(f.Kind!=FacetKind::Scribe || f.Flag==Mode::Blocked || f.ShellMode!=Mode::Transient ||
+           Custody.OwnsKey(arc) || (SelfArc && *SelfArc==arc) || !f.LastRoute ||
+           !f.Remembered.contains(*f.LastRoute) || LiveRoute(f,now))continue;
+        seats.push_back({arc,f.LastRoute,false,false});
+    }
+    return seats;
+}
+void Prism::RefreshShell(Time now){
+    std::vector<Core::Key> occupants;
+    for(const auto& seat:Shell(now))if(!seat.Reserved)occupants.push_back(seat.Arc);
+    if(occupants!=TransientSeats){
+        TransientSeats=std::move(occupants);
+        MarkDirectory(now);
+    }
 }
 std::vector<Origin> Prism::Morph(Projection scope) const {
     const auto now=Clock::now();
     const bool presence=scope==Projection::Presence;
     std::vector<Origin> result;
-    if(presence && Enabled){
-        for(const auto& [origin,until]:Origins)if(now<until)result.push_back(origin);
-        if(!result.empty())return result;
-    }
     std::set<Origin> selected;
-    const auto add=[&](const Origin& origin){if(result.size()<OriginLimit && selected.insert(origin).second)result.push_back(origin);};
-    for(const auto& [arc,facet]:Facets)if(facet.Flag!=Mode::Blocked && (!SelfArc || arc!=*SelfArc)){
-        for(const auto& [origin,beat]:facet.Heartbeats)if(now<beat.Line && Live(origin,now)){
-            if(facet.Flag==Mode::Retained && (!presence || facet.Kind==FacetKind::Scribe))add(origin);
-        }
+    const auto add=[&](const Origin& origin){if(selected.insert(origin).second)result.push_back(origin);};
+    // Slots count identities, not IPs. An active relay still announces to
+    // its clients; ordinary direct Mowsie routes never consume Shell seats.
+    for(const auto& seat:Shell(now))if(seat.Route)add(*seat.Route);
+    if(presence && Enabled){
+        std::set<Origin> excluded;
+        for(const auto& [arc,f]:Facets)if(f.Flag==Mode::Blocked || f.ShellMode==Mode::Blocked)
+            for(const auto& [peer,beat]:f.Heartbeats)if(now<beat.Line)excluded.insert(peer);
+        for(const auto& [origin,until]:Origins)if(now<until && !excluded.contains(origin))add(origin);
     }
-    for(const auto& [arc,facet]:Facets)if(facet.Flag==Mode::Retained && facet.Kind==FacetKind::Scribe)
-        for(const auto& origin:facet.Remembered)add(origin);
-    for(const auto& origin:Candidates(now))add(origin);
-    if(result.size()<OriginLimit)for(const auto& [arc,facet]:Facets)
-        if(facet.Flag==Mode::Transient && facet.Kind==FacetKind::Scribe)
-            for(const auto& origin:facet.Remembered)if(!Live(origin,now))add(origin);
-    if(result.size()<OriginLimit)for(const auto& seed:Bootstrap)if(!Live(seed,now))add(seed);
+    if(!presence)for(const auto& [arc,facet]:Facets){
+        if(facet.Flag!=Mode::Retained || facet.Kind==FacetKind::Scribe || (SelfArc && arc==*SelfArc))continue;
+        for(const auto& [origin,beat]:facet.Heartbeats)
+            if(now<beat.Line && Live(origin,now))add(origin);
+    }
+    // Probe other remembered Scribes without giving them a seat.
+    if(presence && result.size()<OriginLimit)for(const auto& [arc,facet]:Facets){
+        if(facet.Kind!=FacetKind::Scribe || facet.Flag==Mode::Blocked || facet.ShellMode!=Mode::Transient ||
+           (SelfArc && arc==*SelfArc))continue;
+        for(const auto& origin:facet.Remembered)
+            if(result.size()<OriginLimit && !Live(origin,now))add(origin);
+    }
+    if(presence)for(const auto& seed:Bootstrap)if(result.size()<OriginLimit && !Live(seed,now))add(seed);
     return result;
 }
 

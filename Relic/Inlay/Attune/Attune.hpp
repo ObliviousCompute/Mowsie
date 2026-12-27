@@ -50,7 +50,17 @@ struct Attune {
     void Checkpoint();
     void Bootstrap(const std::filesystem::path& seed={});
     std::string PhotonRows;
+    // Both observers preserve the other's presentation settings.
+    std::string GlassAccent; // empty for pre-Glass profiles, otherwise #RRGGBB
+    static bool ValidAccent(std::string_view value);
+    void ConjurePortable(std::string_view seed);
+    struct StockScribe { std::string Name; std::set<Origin> Routes; bool Reserved=true; };
+    std::map<Core::Key,StockScribe> StockScribes() const;
+    bool PinStockScribe(const Core::Key& arc,const StockScribe& scribe);
     void ParseProfile(std::string_view profile);
+    void SetShellInterest(const Core::Key& arc,Mode state);
+    void SetReservation(const Core::Key& arc,bool reserve);
+    void SetShellCapacity(std::size_t count);
     void SetFieldSlots(const Core::Key& arc,std::size_t count);
     void HandleConversation(const WormEvent& event,const Origin& from);
     bool Follow(const Relic::SharedObject& item);
