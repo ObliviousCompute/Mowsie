@@ -1,6 +1,6 @@
 # Mowsie Relic · Android ARM64 test app
 
-This source builds an Android Observer on C++ RelicIdentity, Core and
+This project builds an Android Observer on C++ RelicIdentity, Core and
 RelicHex through JNI. It installs as **Mowsie Relic** (`com.mowsie.app.relic`),
 separate from the historical simulation (`com.mowsie.app`). Use disposable data.
 There is no app password. Anyone with the unlocked phone can use this
@@ -16,10 +16,10 @@ authorized debug host. Never use production Crumbs in this build.
   mark for **Prism**, then tap the name inside the projection to edit it.
   Drag your own QR to tint the Prism. Other public Facets show their type
   above the code and their name and public address below. Tap a rendered QR
-  to copy its PNG and public reference. Tap the short address (8…8) on
-  the projection to copy the full public key instead. Outside QR projections
+  to copy its PNG and readable public reference (**Facet copied**). Tap the short address (8…8) on
+  the projection to copy the full Arc instead (**Arc copied**). Outside QR projections
   the address is display-only: tapping it invokes the surrounding card,
-  including recipient selection and review. Compare full keys
+  including recipient selection. Compare full Arcs
   when identity matters; the short label is only a hint.
   Crumbs and Recover stack vertically on your Prism. Android Back closes
   the projection and returns to the previous view. The header Prism mark
@@ -34,17 +34,25 @@ authorized debug host. Never use production Crumbs in this build.
   Prism. A matching local profile reopens with its files; a new profile
   restores **identity only**, not signing state, Worm access, Fields or Tails.
   Keep each test identity's Crumbs to switch back. Do not spend from two copies.
-- Facet marks share the left column. The right column holds +. Tap the
-  header + to scan or paste; the same upright + glows until you close it.
-  Spawn, Genesis and Scale each use one tap target for both label and +.
-  Review a regenerated `Mowsie:Name:Arc` or `Field:Name:Arc`, then Open in
-  Prism to follow, or use Android Back to rescan. A label does not prove
+- Facet marks share the left column. The right column holds the same
+  rounded + throughout, without a glow. Spawn, Genesis and Etch
+  have one tap target for both label and mark.
+- Tap the header + to scan a QR, paste an image or text, or type a public
+  reference. Known matches open their existing Facet. For a new valid
+  `Mowsie:Name:Arc`, `Field:Name:Arc` or `Worm:Name:Arc`, check the regenerated QR and tap
+  **Etch into Prism** in place of Paste to add it. Back returns to the
+  scanner. Recognition alone does not call Follow. A label does not prove
   identity and a reference does not prove balance.
+- The app does not play slide or tick sounds. Local control taps keep
+  light system haptics; typing feedback is left to the keyboard.
 - The phone also displays and scans `Worm:Name:Arc`. This locator reveals
   the name and public routing address, not a Scale or any messages. A
   matching unblocked local Worm can be opened. An unknown Worm needs a
   separate Scale; scanning does not save it, subscribe, or grant access.
-  Desktop Follow and typed Worm message Facets still use only Mowsie/Field.
+  Etching a new reference requests the Arc. A neutral public locator
+  lasts 655.36 seconds, including time spent closed; pinning keeps it,
+  and blocking remembers it but stops requests. A cached encrypted head
+  alone never enables reading, posting or sharing access.
 - Tails is a bounded feed in local observation order. Tap a Tail to open
   its source. Only the main feed labels each type. Worm previews show
   content, not a prefix-based author claim. Quark previews show received
@@ -57,10 +65,18 @@ authorized debug host. Never use production Crumbs in this build.
 - Mowsies includes a Scribes toggle. Quarks lists Fields and exposes Genesis
   (name, currency or Salt, total supply). **Create Field** creates the Field and
   offers Genesis to the Shell when routed. There is no opt-in checkbox.
-  Each Field has its own QR. Choose a recipient and amount, optionally add a
-  54-byte memo, then tap **➤** once to send. Keyboard Enter never sends a Quark.
-  Worms use Spawn and Scale. **Send Scale** still requires a separate review
-  because it shares private Worm access, including retained messages.
+  Each Field has its own QR. Choose a recipient and amount and tap **Message…**.
+  Press keyboard Send or plain Enter to send, with or without a 54-byte memo.
+  Tap the + on an accessible Worm in the list or in its header to open
+  **Scale <name>**. Selecting a recipient immediately grants access,
+  including to retained messages. To inspect someone without sending,
+  tap their Facet mark. Android Back or Cancel leaves without sharing.
+- The refresh symbol requests Field Sync. On the Field Facet, **Purge**
+  replaces the QR with a Continuum preview and Purge/Cancel. A request
+  alone does not issue a root. When an eligible Singularity is admitted,
+  the root advances to the next multiple of ten above the highest
+  applicable Cusp. An older, missing or invalid reply does not guarantee
+  progress. Nothing advances beyond 65,535.
 
 ### Composing on the phone
 
@@ -68,23 +84,29 @@ authorized debug host. Never use production Crumbs in this build.
   replaces its name and the balance stays on the second line. Supply and
   amount editors group whole numbers as you type (maximum 4,294,967,295).
   Field history groups the Quark amount too, without changing digits in memos.
-- The payment arrow sends immediately, without a second screen. Check the
-  name, short address and grouped amount beside the memo before tapping.
-  The full addresses, current balance and route are checked at send time.
-  A missing route leaves the draft unsent. A remembered route is marked inline.
+- Both composers grow up to five lines, then scroll. The + at lower right
+  becomes a send arrow when the draft has content. Return adds a line
+  in a Worm. In a Quark, keyboard Send or plain Enter also sends a blank
+  memo. Check the name and grouped amount; there is no second screen.
+  The picker distinguishes namesakes by their abbreviated addresses. The
+  full addresses, current balance and route are checked at send time.
+  A missing route leaves the draft unsent. A remembered route works silently.
   A successful local send clears the draft; it does not prove receipt.
 - The left-hand counter measures **UTF-8 bytes**. Names and currencies have
   16 bytes, a Quark memo 54, and a Worm text message 512 (not the size of
   the encrypted head). An oversized insertion is refused, not cut mid-character.
-- The rightmost **+** in **Feed…** pastes text or a copied public Mowsie/Field
-  into the draft, not directly into the Worm. A complete public reference
-  becomes a Facet card. Tap it to review, **−** to remove, or the arrow to
-  feed it. Use Scale separately to grant Worm access. No automatic follow.
+- The **+** in either composer pastes text or a single complete public
+  Mowsie, Field or Worm. Tap the card to inspect, **−** to remove, or the
+  arrow to send. A Quark carries this compact attachment instead of a memo.
+  Use Scale separately to grant Worm access. No automatic follow.
   The top + remains the scanner. The lower + does not fetch image URIs.
 - Worm and Field detail bubbles show the sender above the content; your own
   name and text are slightly dimmer. Quarks carry a sender key. Worm messages
   have an eight-byte sender hint, not a per-writer signature. A unique local
   contact or inviter match is shown by name; otherwise the hint is shown.
+- The Worm list shows the name alone until a message is available, then a
+  one-line preview of the latest message or shared Facet. Scale notices stay
+  in Tails but do not replace a conversation preview.
 - Worm details show the current rolling set in local Tails arrival order
   where known. Offline feeds save locally. No delivery or global ordering
   guarantee.
@@ -112,21 +134,29 @@ local Worms. An endpoint is not a trust boundary. The phone is not a Scribe.
 Leaving the foreground (onStop) or entering the private credential flow
 pauses projection. Reopening does not retry a payment.
 
-**Mowsies → Scribes** opens the shared Shell. Use + to choose a Scribe and
-pin it in Prism, or − to release it without unpinning. Only nested cards
-are inset; Facet and +/− targets stay aligned. Arrows set 1–10 seats.
+**Mowsies → Scribes** opens the shared Shell. Tap **Shell** to reveal
+the capacity and arrows (1–10, default 5). Tap the number or wait two
+seconds after the last adjustment to restore the title. Use + to choose a
+Scribe and pin it in Prism, or − to release it without unpinning. Only
+nested cards are inset; Facet and +/− targets stay aligned.
 Fresh profiles get the stock Chosen Scribes. Existing profiles can add
 missing stock Scribes; pins predating [Shell] migrate once.
 
-**Chosen** seats remain fixed. **Transient** seats fill automatically from
-eligible live Scribes nearest 50% load. A released Scribe may immediately
-return as Transient. **Exclude from Shell** prevents selection without
-changing Prism Merit; **Allow in Shell** restores eligibility. A Prism
-block overrides Shell. Both Chosen and Transient seats count toward the
-target. **Last known** indicates projection continues without a live lease;
-a live candidate can displace a silent Transient. Neither liveness nor local
-admission proves receipt. Quark and Scale require a route. Only Scale has a review step.
+**Chosen** seats remain fixed. **Nomadic** Scribes fill free seats
+automatically, preferring eligible live Scribes closest to 50% load and
+the higher load on an equal distance. A released Scribe may return as
+Nomadic. On the Scribe Facet, **Shun** prevents Shell selection without
+changing Prism Merit; **Allow** restores eligibility. A **Shunned** Scribe
+can remain pinned in Prism. A Prism block overrides Shell.
+Projection continues to remembered endpoints without a live lease;
+a live candidate can displace a silent Nomadic Scribe. Neither liveness nor local
+admission proves receipt. Quark and Scale require a route. Neither opens a second review screen.
 Genesis offers new state when a route exists; it is not a queued broadcast.
+
+The FacetFlow CTest covers three public reference types, temporary interest,
+restart, both delivery paths, Scale and Purge using disposable loopback peers.
+Upgrade all participants and Scribes together before testing Worm attachments:
+older readers reject Quarks with the new type-3 Facet. The packet size is unchanged.
 
 The AutomaticShell CTest checks seven last-known targets, replacement,
 resizing, exclusions and restart. StockInvoke checks both Observers,
@@ -150,9 +180,19 @@ to the SDK, then run:
 The script verifies pinned OpenSSL and libsodium archives before building them.
 Run it before syncing in Studio. Both steps use `~/.cache/mowsie-android` unless
 MOWSIE_ANDROID_BUILD overrides it. Use a separate build directory per checkout.
-The APK is under `app/outputs/apk/debug/app-debug.apk` there. For desktop tests
-configure the top-level CMake project with BUILD_TESTING enabled, build Phone,
-then run `ctest -R '^Phone$'` in the build directory.
+
+- **Development:** `:app:assembleDebug` produces `app/outputs/apk/debug/app-debug.apk`.
+- **Local update test:** `./gradlew :app:assemblePreview` produces
+  `app/outputs/apk/preview/app-preview.apk`. This non-debuggable variant uses R8
+  to shrink code and resources, and uses the local debug signer for an in-place
+  update of a test build signed by the same key. It is not a production signature.
+  Do not uninstall to resolve a signer mismatch: uninstalling erases profile data.
+- **Release:** optimized, with no permanent signing credentials configured.
+  The live Observer uses the native Relic for identity and recovery. The simulation's
+  separate BIP39 and Bouncy Castle libraries are not part of this package.
+
+For desktop tests configure the top-level CMake project with BUILD_TESTING
+enabled, build FacetFlow, then run `ctest -R '^FacetFlow$'` in the build directory.
 
 ## Historical Android demo · MowsieDEMO.apk
 
@@ -163,7 +203,7 @@ This Kotlin project is separate from [Mowsie’s C++ Observer](../README.md).
 Its APK has the historical Android version name `1.0`. It does **not** speak
 the C++ network protocol. Do not import a real identity or reuse recovery words.
 
-[Existing demo APK](MowsieDEMO.apk) · [Kotlin sources](app/src/main/java/com/mowsie/app/)
+[Existing demo APK](MowsieDEMO.apk) · [Archived demo components](legacy-v88/)
 
 APK Observer is a native Android prototype of an identity and Field-based value interface. Its custom interface uses a crystal, Ω shutter, floating orbs, and a scrollable Cache activity chamber.
 
@@ -179,16 +219,14 @@ APK Observer is a native Android prototype of an identity and Field-based value 
 - Scrollable example Fields, Peers, Lanterns, and transaction histories.
 - Custom shutter and crystal interface, including the sealed landscape view.
 
-## Historical V88 build (archived source only)
+## Historical V88 source
 
-1. Open `APK-Observer/` (the directory containing `settings.gradle.kts`), not the repository root.
-2. Allow Android Studio to sync Gradle and install the required Android SDK components.
-3. Build and install the `app` module on an Android device (Android 7.0 / API 24 or newer).
-4. Grant camera permission when using **Scan**. To try the walkthrough, show your own Mowsie QR on another screen and scan it with your phone.
+The demo-only screens, graphics and layout are preserved in [legacy-v88](legacy-v88/)
+outside the Android source set. They are a reference, not a second runnable
+variant. The shared scanner and live text renderer stay in the app. The original
+demo binary was not modified.
 
-The Gradle wrapper is included. The existing APK is preserved as published; it has not been rebuilt as part of the C++ update.
-
-## Source map
+## Historical demo source map
 
 | File | Responsibility |
 | --- | --- |
@@ -203,7 +241,7 @@ The Gradle wrapper is included. The existing APK is preserved as published; it h
 
 Editable vector source artwork is in `Artwork/`. Android raster resources are under `app/src/main/res/`.
 
-## Development boundaries
+## Historical demo boundaries
 
 The current identity format and derivation path are provisional, not a production currency protocol. A scanned Mowsie-format public key identifies a payload's structure, not cryptographic proof that its claimed owner controls the key. Real evidence admission, transfers, synchronization, and the Soulcrum engine are not included in this UI prototype.
 

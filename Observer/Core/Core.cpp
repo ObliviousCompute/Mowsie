@@ -13,7 +13,7 @@ namespace Mowsie {
         const auto field=selected(FieldFocus-1),portal=selected(PortalActiveField);
         std::erase_if(KnownFields,[&](const auto& row){return !alive(row);});
         std::stable_partition(KnownFields.begin(),KnownFields.end(),allowed);
-        const auto find=[&](const auto& key){if(key)for(std::size_t i=0;i<KnownFields.size();++i)if(KnownFields[i].Address==*key)return static_cast<int>(i);return -1;};
+        const auto find=[&](const auto& key){return key?FieldIndex(*key):-1;};
         if(FieldFocus>0){FieldFocus=std::max(0,find(field)+1);if(!FieldFocus)FieldControl=0;if(Tab==3&&Selection>=100)Selection=100+FieldFocus;}
         if(PortalActiveField>=0){PortalActiveField=find(portal);if(PortalActiveField<0){HeaderFlashSelection=0;PortalRecipientMode=false;ClearPortalDraft();}}
     }
@@ -44,26 +44,15 @@ namespace Mowsie {
     }
 
 
-    void Interface::BeginFieldCreation(){
-        FieldCreating=true;FieldCreateFocus=0;FieldInvalid.fill(false);
-        for(int i=0;i<3;++i){
-            FieldDraft[static_cast<std::size_t>(i)].clear();
-            FieldCursor[static_cast<std::size_t>(i)]=0;
-        }
-        FieldScroll=0;FieldFocus=0;FocusField(0);
-        FieldCreateFocus=1; // Select the draft brick, not the Cancel button.
-    }
-
-
-    void Interface::EndFieldCreation(){
-        FieldCreating=false;FieldCreateFocus=0;FieldInvalid.fill(false);
-        for(int i=0;i<3;++i){
-            FieldDraft[static_cast<std::size_t>(i)].clear();
-            FieldCursor[static_cast<std::size_t>(i)]=0;
-        }
+    void Interface::ResetFieldDraft(bool creating){
+        FieldCreating=creating;
+        FieldCreateFocus=creating?1:0;
+        FieldInvalid.fill(false);
+        FieldDraft={};
+        FieldCursor={};
+        if(creating)FieldScroll=0;
         FocusField(0);
     }
-
 
     void Interface::FieldGo(int target){
         FieldCreateFocus=target;
@@ -144,7 +133,7 @@ namespace Mowsie {
         try {
             const auto field=Core::Field::Amber(name,currency,mass,*owner);
             const auto address=Geometry.PrimeField(field);
-            EndFieldCreation();
+            ResetFieldDraft(false);
             try {
                 SaveSingularity(address);
                 RememberField(address);
@@ -187,13 +176,8 @@ namespace Mowsie {
 
     void Interface::PurgeField(Core::Hash address){
         try{
-            unsigned cusp=0;
-            if(const auto owner=Custody.PublicArc()){
-                if(Geometry.HasField(address)){
-                    if(const auto* q=Geometry.Personal(address,*owner).Latest())cusp=q->Cusp;
-                }
-                if(const auto* saved=Custody.Last(address,*owner))cusp=std::max<unsigned>(cusp,saved->Cusp);
-            }
+            const auto owner=Custody.PublicArc();
+            const auto cusp=owner?Geometry.Continuum(address,*owner):0;
             RequestField(address,true);
             PurgeNotice=PurgeStatus{address,(cusp/10+1)*10,{}};
         }
@@ -421,8 +405,7 @@ void Interface::RenderFields(Canvas& c,Clock::time_point now) {
                 const bool lit=slot<active;
                 if(actual&&!blocked)c.Target(bx+2+2*col,by+1+row,bx+3+2*col,by+1+row,1000+field*10+slot,true);
 
-                const auto graphic=Canvas::Bitmap4x4(0xffffu);
-                c.PutRgb(by+1+row,bx+2+2*col,graphic,selected&&FieldControl==slot+1?focus:slot<occupied?MixRgb(graphA,graphB,static_cast<double>(slot)/8.0):lit?verdict:inactive);
+                c.PutRgb(by+1+row,bx+2+2*col,"⣿⣿",selected&&FieldControl==slot+1?focus:slot<occupied?MixRgb(graphA,graphB,static_cast<double>(slot)/8.0):lit?verdict:inactive);
             }
         }
         // "Field: " + 16 bytes + a trailing blank fits the 24-cell chamber.

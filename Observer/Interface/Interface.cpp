@@ -162,14 +162,6 @@ namespace Mowsie {
         if(result==TitleResult::Exit)Running=false;
     }
 
-    std::vector<Core::Key> Interface::Keys(bool selectedOnly) const {
-        std::vector<Core::Key> out;
-        for(const auto& key:Geometry.Scribes())
-            if(!selectedOnly||Geometry.Reserved(key))out.push_back(key);
-        return out;
-    }
-
-
     Relic::Attune::ViewEvents Interface::Events(){
         ViewEvents view;
         view.Note=[this](std::string text){Note(std::move(text));};

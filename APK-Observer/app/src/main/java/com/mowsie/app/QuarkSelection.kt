@@ -1,6 +1,6 @@
 package com.mowsie.app
 
-/** Bind the arrow to the displayed Field, recipient and amount, never to a short label. */
+/** Bind submission to the displayed Field, recipient and amount, never to a short label. */
 internal class QuarkSelection(val field:FacetRow,val recipient:FacetRow,val units:Long){
     fun unavailable(state:PrismState,routed:Boolean):String? {
         val current=state.rows.firstOrNull{it.arc==field.arc}
@@ -10,6 +10,7 @@ internal class QuarkSelection(val field:FacetRow,val recipient:FacetRow,val unit
                 "Field changed. Reopen it to send."
             target==null || !target.person || target.name!=recipient.name ->
                 "Recipient changed. Choose a recipient again."
+            current.purging -> "Waiting for a replacement Singularity."
             current.blocked || target.blocked -> "Blocked Facet. Nothing sent."
             units !in 1L..(current.held?:0L) -> "Check your amount and balance."
             !routed -> "No Scribe route yet. Nothing sent."

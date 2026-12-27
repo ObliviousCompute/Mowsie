@@ -58,7 +58,7 @@ android {
         }
         minSdk = 24
         targetSdk = 37
-        versionCode = 3
+        versionCode = 8
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -69,10 +69,16 @@ android {
 
     buildTypes {
         release {
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+            // Shrink all code and resources. Relic is @Keep for the JNI bridge.
+            optimization.enable = true
+        }
+        // Local size/upgrade tests only. The release variant remains unsigned.
+        create("preview") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            optimization.enable = true
         }
     }
     compileOptions {
@@ -84,13 +90,12 @@ android {
 dependencies {
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)
+    // Material declares an older ConstraintLayout; keep the known compatible resolution.
+    constraints { implementation(libs.androidx.constraintlayout) }
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     implementation("com.google.zxing:core:3.5.4")
-    implementation("cash.z.ecc.android:kotlin-bip39:1.0.9")
-    implementation("org.bouncycastle:bcprov-jdk15to18:1.86")
 }

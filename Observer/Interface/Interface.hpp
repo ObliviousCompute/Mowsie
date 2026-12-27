@@ -44,7 +44,7 @@ struct Interface : Relic::Attune {
     int ShellScroll=0,ShellFlashSelection=0;
     Clock::time_point ShellFlashUntil=Clock::time_point::min();
     int cachedShellCapacity=10;
-    mutable std::vector<Core::Key> FrozenShell;
+    std::vector<Core::Key> FrozenShell;
     struct Bandwidth {std::size_t Rx=0, Tx=0;};
     std::map<Core::Key,Bandwidth> ScribeRates;
     std::map<Core::Key,std::size_t> ScribeRank, RankAccum;
@@ -92,7 +92,6 @@ struct Interface : Relic::Attune {
     std::optional<Core::Key> PreviewIdentity() const;
     int PortalTailCollection() const;
     std::vector<int> CatalogStops() const;
-    bool PortalRowDisabled(int index) const;
     int SelectablePortalRow(int start,int direction) const;
     int WormFocus=0,WormScroll=0;
     // Independent last-visited row in the two Wormhole pickers. Reset when a
@@ -175,14 +174,13 @@ struct Interface : Relic::Attune {
 
     static constexpr std::array<std::string_view,3> PortalNames{{"Bevels","Worms","Fields"}};
     int PortalFieldCount() const;
+    int FieldIndex(const Core::Key& key) const;
     std::string PortalFieldName(int index) const;
     std::string PortalCurrencyName(int index) const;
     std::string PortalFieldHeld(int index) const;
     int PeerRowCount() const;
     int WormVisible(int height) const;
-    int ActivityCount() const;
-    std::vector<int> FieldActivityIndices(int field) const;
-    std::vector<int> PortalActivityIndices() const;
+    int PortalActivityCount() const;
     void ClampPortalActivity(int height);
     static std::string ClipCells(std::string_view value,int width);
     // Amber Mass is an unsigned 4-byte integer. Commas are presentation only.
@@ -244,8 +242,7 @@ struct Interface : Relic::Attune {
     int FieldCount() const;
     bool OnNewField() const;
     void FocusField(int index);
-    void BeginFieldCreation();
-    void EndFieldCreation();
+    void ResetFieldDraft(bool creating);
     void FieldGo(int target);
     void FieldArrow(bool horizontal,bool positive);
     void FieldTab(bool backwards);
@@ -263,9 +260,8 @@ struct Interface : Relic::Attune {
 
     std::optional<Core::Key> WormKey(int row) const;
     int WormRow(const Core::Key& key) const;
-    struct ShellEntry {Core::Key Signed;};
-    std::vector<ShellEntry> ShellRows() const;
-    void FocusShellRow(int index,int visible=10);
+    const std::vector<Core::Key>& ShellRows();
+    void FocusShellRow(int row);
     void SelectShellEntry();
     Clock::time_point PartialEscapeSince=Clock::time_point::min();
     Clock::time_point MessageUntil=Clock::time_point::min();
@@ -290,7 +286,6 @@ struct Interface : Relic::Attune {
     void CommitNameEdit();
     void Note(std::string message);
     void Exit();
-    std::vector<Core::Key> Keys(bool selectedOnly=false) const;
     // Page-specific drawing: the shared frame owns only chrome and dispatch.
     void RenderRelic(Canvas& c,int centerColumn);
     void RenderPortal(Canvas& c);

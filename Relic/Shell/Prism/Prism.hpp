@@ -199,6 +199,8 @@ public:
     Core::Hash PrimeField(Core::Field field);
     const PersonalCell& Personal(Core::Hash field,Core::Key owner);
     Core::Outcome Activate(Core::Hash field);
+    unsigned Continuum(const Core::Hash& field,const Core::Key& owner) const;
+    bool Purging(const Core::Hash& field) const;
     void RequestReplacement(Core::Hash field,bool purge,std::optional<Core::Key> owner={});
     // Public realized view; also used by non-Observer fixtures.
     static PersonalCell ReadPersonal(const Core::Void::Position& field,Core::Key owner);
@@ -287,6 +289,7 @@ private:
         Mode ShellMode=Mode::Transient;
         std::optional<Origin> LastRoute;
         FacetKind Kind=FacetKind::Unknown;
+        Time EtchedUntil=Time::min(); // Local public reference, independent of a relay cache lease.
         Time Line=Time::min();
         Seed List;
         struct HeartbeatOrigin {std::optional<std::uint8_t> Utilization;Time Line;};
@@ -323,7 +326,7 @@ private:
     static BevelArc Diminish(const Core::Key& arc);
     struct Bevel {Time Line;std::map<Core::Key,std::set<Origin>> Requests;};
     std::map<BevelArc,Bevel> Bevels;
-    static void Burrow(Data& data,Time now);
+    static void Embed(Data& data,Time now);
     bool Alive(const Head& head,Time now) const;
     void PruneScales(Time now);
     std::size_t ScaleCount() const;

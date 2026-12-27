@@ -154,6 +154,13 @@ public:
             for(int i=0;i<count;++i)out+=glyph;}
         return out;
     }
+    static std::string BrailleGlyph(unsigned bits) {
+        const unsigned cp=0x2800+bits;
+        return {static_cast<char>(0xE0|(cp>>12)),
+                static_cast<char>(0x80|((cp>>6)&63)),
+                static_cast<char>(0x80|(cp&63))};
+    }
+
     // Mirrored waveform across an adaptive Braille surface: graphRows * 4
     // subpixel rows. Each glyph contains two independent time samples.
     // The center stays fixed; each added pair of rows increases resolution.
@@ -170,42 +177,17 @@ public:
             if(mirrored(absolute,std::clamp(leftHalf,0,2*graphRows)))bits|=left[static_cast<std::size_t>(y)];
             if(mirrored(absolute,std::clamp(rightHalf,0,2*graphRows)))bits|=right[static_cast<std::size_t>(y)];
         }
-        const unsigned cp=0x2800+bits;
-        return {static_cast<char>(0xE0|(cp>>12)),
-                static_cast<char>(0x80|((cp>>6)&63)),
-                static_cast<char>(0x80|(cp&63))};
+        return BrailleGlyph(bits);
     }
-    // Braille uses a 2x4 subpixel grid in each terminal cell. Starting on
-    // the RIGHT column means the leading cell visibly grows right-to-left.
-    // Blank graph space is deliberately empty, never a line of fake dots.
-    static std::string Braille(int dots) {
-        constexpr std::array<unsigned,8> order{0x08,0x10,0x20,0x80,0x01,0x02,0x04,0x40};
+    // The partial cell grows from the same edge as the bar.
+    static std::string Braille(int dots,bool rightToLeft=true) {
+        constexpr std::array<unsigned,8> order{0x01,0x02,0x04,0x40,0x08,0x10,0x20,0x80};
         unsigned bits=0;
-        for(int i=0;i<std::clamp(dots,0,8);++i)bits|=order[static_cast<std::size_t>(i)];
-        const unsigned cp=0x2800+bits;
-        return {static_cast<char>(0xE0|(cp>>12)),
-                static_cast<char>(0x80|((cp>>6)&63)),
-                static_cast<char>(0x80|(cp&63))};
+        for(int i=0;i<std::clamp(dots,0,8);++i)
+            bits|=order[static_cast<std::size_t>((i+(rightToLeft?4:0))%8)];
+        return BrailleGlyph(bits);
     }
-    // One 4x4 bitmap is TWO terminal cells, with eight Braille dots each.
-    // Bits are in row-major order, so unfinished assemblies look patchy.
-    static std::string Bitmap4x4(std::uint16_t bits) {
-        static constexpr std::array<unsigned,4> left{1,2,4,64};
-        static constexpr std::array<unsigned,4> right{8,16,32,128};
-        std::string out;
-        for(int cell=0;cell<2;++cell) {
-            unsigned dots=0;
-            for(int row=0;row<4;++row) {
-                if(bits & (1u<<(row*4+cell*2)))dots|=left[static_cast<std::size_t>(row)];
-                if(bits & (1u<<(row*4+cell*2+1)))dots|=right[static_cast<std::size_t>(row)];
-            }
-            const unsigned cp=0x2800+dots;
-            out+=static_cast<char>(0xE0|(cp>>12));
-            out+=static_cast<char>(0x80|((cp>>6)&63));
-            out+=static_cast<char>(0x80|(cp&63));
-        }
-        return out;
-    }
+
     // A common helper makes all bars pixel-dense and truecolor. The gradient
     // follows only the illuminated region, not the invisible empty cells.
     void PixelMeter(int row,int left,int width,double fraction,
@@ -228,16 +210,6 @@ public:
             ThemeRgb(ThemeConfig.Colors,Palette::Fade1),
             ThemeRgb(ThemeConfig.Colors,Palette::Fade2));
     }
-    // Left-anchored partial cell for EdgeFlowMeter.
-    static std::string BrailleFromLeft(int dots) {
-        constexpr std::array<unsigned,8> order{0x01,0x02,0x04,0x40,0x08,0x10,0x20,0x80};
-        unsigned bits=0;
-        for(int i=0;i<std::clamp(dots,0,8);++i)bits|=order[static_cast<std::size_t>(i)];
-        const unsigned cp=0x2800+bits;
-        return {static_cast<char>(0xE0|(cp>>12)),
-                static_cast<char>(0x80|((cp>>6)&63)),
-                static_cast<char>(0x80|(cp&63))};
-    }
     // Meter gradients use slots 8 and 9; slot 10 is reserved for focus.
     void EdgeFlowMeter(int row,int left,int width,double fraction,bool rightToLeft) {
         if(width<=0)return;
@@ -254,7 +226,7 @@ public:
             PutRgb(row,rightToLeft?left+width-1-i:left+i,"⣿",shade(i));
         }
         if(partial)PutRgb(row,rightToLeft?left+width-1-full:left+full,
-                          rightToLeft?Braille(partial):BrailleFromLeft(partial),shade(full));
+                          Braille(partial,rightToLeft),shade(full));
     }
     // A graph row includes both panel edges and every cell between them.
     int GraphFirst=0,GraphLast=0;

@@ -119,6 +119,8 @@ void Prism::SetInterest(const Core::Key& arc,Mode state,Time now){
     if(state==Mode::Transient && !Contains(arc))return;
     auto& facet=*Ensure(arc,now,true);
     if(facet.Flag!=state)facet.Line=now+FacetLifetime;
+    if(state!=Mode::Transient)facet.EtchedUntil=Time::min();
+    else if(facet.Kind==FacetKind::Worm && !HasWorm(arc) && !facet.Text.empty())facet.EtchedUntil=now+FacetLifetime;
     facet.Flag=state;
     if(state==Mode::Blocked)std::erase(TransientSeats,arc);
     if(state!=Mode::Retained && facet.ShellMode==Mode::Retained)facet.ShellMode=Mode::Transient;
@@ -162,7 +164,9 @@ std::set<Origin> Prism::Resolve(const Core::Key& arc,Time now){
 bool Prism::WantsField(const Core::Key& arc,Time now) const {
     if(Blocked(arc))return false;
     const auto it=Facets.find(arc);
-    return Seeking(arc,now) || (it!=Facets.end() && (it->second.Flag==Mode::Retained || (now<it->second.Line && !it->second.Type.Particles.empty())));
+    return Seeking(arc,now) || (it!=Facets.end() && (it->second.Flag==Mode::Retained ||
+        (it->second.Kind==FacetKind::Field && now<it->second.EtchedUntil) ||
+        (now<it->second.Line && !it->second.Type.Particles.empty())));
 }
 bool Prism::Fits(const Core::Key& field,std::size_t bytes) const {
     if(Pinned(field))return true;
@@ -206,6 +210,15 @@ bool Prism::Sweep(Time now){
             Data kept;
             if(HasWorm(it->first))kept.WormHead=std::move(facet.Type.WormHead);
             facet.Type=std::move(kept);
+        }
+        if(facet.EtchedUntil!=Time::min() && now>=facet.EtchedUntil){
+            facet.EtchedUntil=Time::min();
+            // Traffic may keep an encrypted head cached, not the user's interest in it.
+            if(facet.Flag==Mode::Transient && !HasWorm(it->first) && !HasField(it->first) && facet.Kind!=FacetKind::Scribe){
+                facet.Text.clear();
+                facet.Line=now;
+            }
+            MarkDirectory(now);
         }
         // Retain a local Shell exclusion independently of Prism Merit.
         if(facet.ShellMode==Mode::Blocked ||
@@ -300,7 +313,7 @@ void Prism::PruneScales(Time now){
         std::erase_if(facet.Type.Scales,[now](const auto& item){return now>=item.second.Line;});
 }
 // The public association can retain a signed head, never grant private access.
-void Prism::Burrow(Data& data,Time now){
+void Prism::Embed(Data& data,Time now){
     if(auto& head=data.WormHead;head && now<data.Invitation && now<head->Line)
         head->Line=head->Limit;
 }
@@ -321,7 +334,7 @@ bool Prism::RememberScale(const Relic::Scale& packet,bool personal,Time now,cons
     if(auto* worm=Ensure(packet.WormArc,now)){
         worm->Line=std::max(worm->Line,until);
         worm->Type.Invitation=std::max(worm->Type.Invitation,until);
-        Burrow(worm->Type,now);
+        Embed(worm->Type,now);
     }
     if(from)Etch(packet.WormArc,*from,now);
     Resolve(packet.RecipientArc,now);
@@ -356,7 +369,7 @@ void Prism::StoreHead(const Worm& state,Source source){
         const auto limit=std::min(now+state.Remaining(),head ? head->Limit : Time::max());
         const bool held=head && head->Line==head->Limit;
         head=std::make_unique<Head>(Head{state,held ? limit : std::min(limit,now+FacetLifetime),limit});
-        Burrow(facet->Type,now);
+        Embed(facet->Type,now);
     }
     facet->Line=now+FacetLifetime;
     Resolve(arc,now);PruneScales(now);
@@ -432,20 +445,22 @@ void Prism::EtchRecipient(const Core::Quark& q){
     if(!Core.Fields().contains(q.FieldAddress) || Blocked(q.Recipient))return;
     for(const auto& endpoint:Find(q.Recipient))Etch(q.FieldAddress,endpoint);
 }
-// Rank observed Scribes once by distance, then prefer the less saturated peer.
+// Shell and introductions prefer the Scribe nearest 50%, then the higher load.
+using ScribeRank=std::pair<int,int>;
+static ScribeRank NomadicRank(int load){return {std::abs(load-50),-load};}
+
 std::vector<Origin> Prism::Candidates(Time now) const {
-    std::vector<std::tuple<int,unsigned,Origin>> order;
+    std::vector<std::pair<ScribeRank,Origin>> order;
     for(const auto& [arc,facet]:Facets){
         if(facet.Flag==Mode::Blocked || facet.ShellMode==Mode::Blocked || Custody.OwnsKey(arc))continue;
         for(const auto& [origin,beat]:facet.Heartbeats){
             if(!beat.Utilization || *beat.Utilization>=100 || now>=beat.Line || !Live(origin,now))continue;
-            const int load=*beat.Utilization;
-            order.emplace_back(std::abs(load-50),load,origin);
+            order.emplace_back(NomadicRank(*beat.Utilization),origin);
         }
     }
     std::ranges::sort(order);
     std::vector<Origin> result;
-    for(const auto& [distance,load,origin]:order)result.push_back(origin);
+    for(const auto& [rank,origin]:order)result.push_back(origin);
     return result;
 }
 bool Prism::HasHeartbeat(const Core::Key& arc,const Origin& origin,Time now) const {
@@ -455,7 +470,7 @@ bool Prism::HasHeartbeat(const Core::Key& arc,const Origin& origin,Time now) con
     return beat!=it->second.Heartbeats.end() && now<beat->second.Line && Live(origin,now);
 }
 bool Prism::ReceiveHeartbeat(const Heartbeat& beat,const Origin& from,Time now){
-    if(!beat.Valid() || Blocked(beat.Arc) || Custody.OwnsKey(beat.Arc) || !Allows(from,now))return false;
+    if(!beat.Valid() || Classification(beat.Arc)==FacetKind::Worm || Blocked(beat.Arc) || Custody.OwnsKey(beat.Arc) || !Allows(from,now))return false;
     auto* facet=Ensure(beat.Arc,now);if(!facet)return false;
     const bool fresh=!HasHeartbeat(beat.Arc,from,now);
     if(!RenewOrigin(from,now))return false;
@@ -558,7 +573,7 @@ std::optional<Origin> Prism::ScribeEndpoint(const Core::Key& key) const {
 }
 std::vector<Prism::Seat> Prism::Shell(Time now) const {
     std::vector<Seat> seats;
-    std::vector<std::tuple<int,unsigned,Origin,Core::Key>> eligible;
+    std::vector<std::tuple<ScribeRank,Origin,Core::Key>> eligible;
     for(const auto& [arc,f]:Facets){
         if(f.Kind!=FacetKind::Scribe || f.Flag==Mode::Blocked || f.ShellMode==Mode::Blocked || Custody.OwnsKey(arc) ||
            (SelfArc && arc==*SelfArc))continue;
@@ -569,13 +584,13 @@ std::vector<Prism::Seat> Prism::Shell(Time now) const {
             seats.push_back({arc,target,true,route.has_value()});
         }else if(route){
             const int load=*f.Heartbeats.at(*route).Utilization;
-            if(load<100)eligible.emplace_back(std::abs(load-50),load,*route,arc);
+            if(load<100)eligible.emplace_back(NomadicRank(load),*route,arc);
         }
     }
     std::ranges::sort(eligible);
-    for(const auto& candidate:eligible){
+    for(const auto& [rank,route,arc]:eligible){
         if(seats.size()>=ShellCapacity())break;
-        seats.push_back({std::get<3>(candidate),std::get<2>(candidate),false,true});
+        seats.push_back({arc,route,false,true});
     }
     // Live challengers take precedence. Only an actual previous occupant
     // can fill a gap from its last route. Never revive a live but full peer.
@@ -754,6 +769,8 @@ std::vector<WormRecord> Prism::Records() const {
 }
 void Prism::Store(const Core::Key& arc,Covet::Scale scale,bool restoring){
     auto& facet=*Ensure(arc,Clock::now(),true);
+    facet.EtchedUntil=Time::min();
+    facet.Kind=FacetKind::Worm;
     if(facet.Text.empty())SetName(arc,scale.Name());
     if(auto& head=facet.Type.WormHead;head)try{scale.OpenVerified(head->Packet);}catch(const Core::Fault&){head.reset();}
     Custody.Scales.emplace_back(arc,std::move(scale));
@@ -1032,14 +1049,21 @@ Core::Outcome Prism::Activate(Core::Hash field){
     for(const auto& key:Custody.IdentityKeys())(void)Personal(field,key);
     return result;
 }
+unsigned Prism::Continuum(const Core::Hash& field,const Core::Key& owner) const {
+    const auto* prior=Core.Fields().contains(field)?Core.Fields().at(field).Current.Latest(owner):nullptr;
+    const auto* saved=Custody.Last(field,owner);
+    return std::max<unsigned>(prior?prior->Cusp:0,saved?saved->Cusp:0);
+}
+bool Prism::Purging(const Core::Hash& field) const {
+    const auto it=Facets.find(field);
+    return it!=Facets.end() && it->second.Type.Purge && Core.AwaitingReplacement(field);
+}
 void Prism::RequestReplacement(Core::Hash field,bool purge,std::optional<Core::Key> owner){
     auto* facet=Ensure(field,Clock::now(),true);if(!facet)throw std::runtime_error("acquisition Facet capacity");
     facet->Type.Purge.reset();
     if(purge && owner){
         if(!Custody.CanSign(field,*owner))throw Core::Fault(Core::ErrorKind::SignatureInvalid,"Purge needs a bound identity");
-        const auto* prior=Core.Fields().contains(field)?Core.Fields().at(field).Current.Latest(*owner):nullptr;
-        unsigned cusp=prior?prior->Cusp:0;
-        if(const auto* saved=Custody.Last(field,*owner))cusp=std::max<unsigned>(cusp,saved->Cusp);
+        const auto cusp=Continuum(field,*owner);
         if((cusp/10+1)*10>UINT16_MAX)throw Core::Fault(Core::ErrorKind::Overflow,"Cusp exhausted");
         facet->Type.Purge=std::pair{*owner,cusp};
     }

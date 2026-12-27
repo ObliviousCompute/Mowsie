@@ -66,16 +66,30 @@ bool Attune::Recite() const {
     }
     for(const auto& endpoint:Geometry.Bootstrap)
         out<<"Bootstrap:"<<endpoint.Text()<<'\n';
+    out<<"[Etched]\n";
+    const auto now=Prism::Clock::now();
+    const auto wall=std::chrono::system_clock::now();
+    for(const auto& [arc,f]:Geometry.Facets){
+        if(f.Flag!=Mode::Transient || f.EtchedUntil<=now || Geometry.HasWorm(arc) || Geometry.HasField(arc) || f.Kind==FacetKind::Scribe)continue;
+        const auto kind=f.Kind==FacetKind::Worm?SharedKind::Worm:f.Kind==FacetKind::Field?SharedKind::Field:SharedKind::Mowsie;
+        if(const auto object=FacetReference(arc,f.Text,kind)){
+            const auto expiry=std::chrono::duration_cast<std::chrono::milliseconds>(wall.time_since_epoch()+(f.EtchedUntil-now));
+            out<<expiry.count()<<' '<<EncodeShared(*object)<<'\n';
+        }
+    }
     out<<"[Roster]\n";
     for(const auto& [arc,f]:Geometry.Facets){
         const auto kind=Geometry.Classification(arc);
-        if(kind==FacetKind::Worm || (!f.Remembered.empty()&&kind!=FacetKind::Field) || (f.Flag==Mode::Transient && !Portable()))continue;
-        if(const auto object=FacetReference(arc,f.Text,kind==FacetKind::Field?SharedKind::Field:SharedKind::Mowsie))
+        if(Geometry.HasWorm(arc) || (kind==FacetKind::Worm && f.Flag==Mode::Transient) ||
+           (f.EtchedUntil!=Prism::Time::min() && kind!=FacetKind::Scribe && !Geometry.HasField(arc)) ||
+           (!f.Remembered.empty()&&kind!=FacetKind::Field) || (f.Flag==Mode::Transient && !Portable()))continue;
+        if(const auto object=FacetReference(arc,f.Text,kind==FacetKind::Worm?SharedKind::Worm:kind==FacetKind::Field?SharedKind::Field:SharedKind::Mowsie))
             out<<EncodeShared(*object)<<'\n';
     }
     out<<"[Interests]\n";
     for(const auto& [arc,f]:Geometry.Facets){
         const bool worm=Geometry.HasWorm(arc);
+        if(f.EtchedUntil!=Prism::Time::min() && !worm && f.Kind!=FacetKind::Scribe && !Geometry.HasField(arc))continue;
         // A Scale restores private access, not the user's Merit choice.
         // Worms have no [Roster] row to carry an implicit pin in legacy profiles.
         if(!worm && f.Flag==Mode::Transient && f.Remembered.empty() &&
@@ -200,12 +214,28 @@ void Attune::ParseProfile(std::string_view profile){
             auto& f=Geometry.Facets.at(item->Address);
             f.Kind=FacetKind::Scribe;f.Remembered.insert(*origin);f.LastRoute=*origin;
             Geometry.SetInterest(item->Address,Mode::Retained);
+        }else if(section=="[Etched]"){
+            const auto pos=line.find(' ');
+            if(pos==line.npos)continue;
+            std::int64_t expiry=0;
+            const auto parsed=std::from_chars(line.data(),line.data()+pos,expiry);
+            if(parsed.ec!=std::errc{} || parsed.ptr!=line.data()+pos)continue;
+            using namespace std::chrono;
+            const auto now=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+            if(expiry<=now)continue;
+            const auto item=DecodeShared(line.substr(pos+1));
+            if(!item || Custody.OwnsKey(item->Address) || Geometry.HasWorm(item->Address) ||
+               Geometry.Pinned(item->Address) || !Compatible(item->Kind,Geometry.Classification(item->Address)))continue;
+            Geometry.SetName(item->Address,item->Name);
+            auto& f=Geometry.Facets.at(item->Address);
+            f.Kind=SharedType(item->Kind);
+            f.Line=f.EtchedUntil=Prism::Clock::now()+milliseconds(std::min(expiry-now,duration_cast<milliseconds>(Prism::FacetLifetime).count()));
         }else if(section=="[Roster]"){
             const auto item=DecodeShared(line);if(!item)continue;
             Geometry.SetName(item->Address,item->Name);
             if(Custody.OwnsKey(item->Address))Custody.RenameIdentity(item->Address,item->Name);
             auto& f=Geometry.Facets.at(item->Address);
-            if(f.Kind!=FacetKind::Scribe)f.Kind=item->Kind==SharedKind::Field?FacetKind::Field:FacetKind::Mowsie;
+            if(f.Kind!=FacetKind::Scribe)f.Kind=SharedType(item->Kind);
             Geometry.SetInterest(item->Address,Mode::Retained);
         }else if(section=="[Interests]"){
             std::istringstream row(line);std::string state,type,hex;std::size_t slots;
@@ -216,7 +246,7 @@ void Attune::ParseProfile(std::string_view profile){
                             type=="Worm"?FacetKind::Worm:FacetKind::Mowsie;
             const auto bytes=FromHex(hex);if(!bytes||bytes->size()!=32)continue;
             const auto arc=Prism::Prefix(*bytes);
-            if(kind==FacetKind::Worm && !Geometry.HasWorm(arc) && mode!=Mode::Blocked)continue;
+            if(kind==FacetKind::Worm && !Geometry.HasWorm(arc) && !Geometry.Contains(arc) && mode!=Mode::Blocked)continue;
             Geometry.SetInterest(arc,mode);
             if(Geometry.Contains(arc)){
                 Geometry.Facets.at(arc).Kind=kind;

@@ -111,7 +111,7 @@ JNIEXPORT jobjectArray JNICALL JNI(rows)(JNIEnv* e,jobject){
     return call(e,[&]{
         std::vector<std::string> result;
         for(const auto& r:active().Rows())
-            result.insert(result.end(),{r.Kind,r.Name,r.Arc,r.Info,r.Share,r.ModeName,r.Currency,r.Held,r.Mass});
+            result.insert(result.end(),{r.Kind,r.Name,r.Arc,r.Info,r.Share,r.ModeName,r.Currency,r.Held,r.Mass,r.Continuum});
         return list(e,result);
     });
 }
@@ -148,6 +148,9 @@ JNIEXPORT jbyteArray JNICALL JNI(pauseProjection)(JNIEnv* e,jobject){
 }
 JNIEXPORT jbyteArray JNICALL JNI(poll)(JNIEnv* e,jobject){
     return call(e,[&]{ active().Foreground();active().Poll();return bytes(e,active().Link()); });
+}
+JNIEXPORT jbyteArray JNICALL JNI(purge)(JNIEnv* e,jobject,jbyteArray id,jint cusp){
+    return call(e,[&]{ active().Purge(Phone::Key(readBytes(e,id)),cusp);return bytes(e,""); });
 }
 JNIEXPORT jbyteArray JNICALL JNI(sync)(JNIEnv* e,jobject,jbyteArray id){
     return call(e,[&]{ active().Sync(Phone::Key(readBytes(e,id)));return bytes(e,""); });

@@ -6,18 +6,12 @@ internal data class ShellState(val capacity:Int=5, val seats:Map<String,Boolean>
     fun reserved(arc:String)=seats[arc]==true
     fun status(row:FacetRow,connected:Boolean):String {
         if(row.blocked)return "Blocked"
-        if(row.info=="Excluded")return "Excluded"
+        if(row.info=="Excluded")return "Shunned"
         val chosen=reserved(row.arc)
-        val role=when {
-            chosen -> "Chosen"
-            row.arc in seats -> "Transient"
-            row.merit=="Pin" -> "Pinned"
-            else -> "Available"
-        }
+        val role=if(chosen)"Chosen" else "Nomadic"
         return role+when {
             !connected -> ""
             row.info=="Live" -> " · Live"
-            row.arc in seats && row.info=="Ready" -> " · Last known"
             else -> ""
         }
     }

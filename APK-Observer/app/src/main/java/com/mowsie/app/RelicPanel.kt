@@ -13,6 +13,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -21,6 +22,7 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -35,6 +37,12 @@ import androidx.core.widget.TextViewCompat
 import java.io.File
 import java.util.concurrent.Executors
 
+/** The memo editor alone binds these actions. Never send on key-up, hold or modified Enter. */
+internal fun submitsQuark(action:Int,key:KeyEvent?):Boolean =
+    if(key==null)action==EditorInfo.IME_ACTION_SEND || action==EditorInfo.IME_ACTION_DONE
+    else (key.keyCode==KeyEvent.KEYCODE_ENTER || key.keyCode==KeyEvent.KEYCODE_NUMPAD_ENTER) &&
+        key.action==KeyEvent.ACTION_DOWN && key.repeatCount==0 && key.hasNoModifiers()
+
 /** The phone is an Observer: view selection and unfinished drafts are local.
  * Relic owns all identities, balances, public references and retained Tails. */
 class RelicPanel : AppCompatActivity() {
@@ -48,7 +56,7 @@ class RelicPanel : AppCompatActivity() {
     }
     private enum class Tab { Tails, Mowsies, Quarks, Worms }
     private enum class Screen { List, Clear, Object, QR, Rename, Scan, Review, Shared, Genesis, Spawn,
-        Recipient, Amount, Scale, Invite }
+        Recipient, Amount, Scale, Purge }
     private class Location(val view:Screen,val id:String="",val ref:ScanIdentity?=null){
         var offset=0
         var form:List<Pair<String,Int>> = emptyList()
@@ -57,6 +65,7 @@ class RelicPanel : AppCompatActivity() {
     private val drafts = mutableMapOf<String,Draft>()
     private var tab = Tab.Tails
     private var scribes = false
+    private var adjustUntil=0L
     private val path = mutableListOf(Location(Screen.List))
     private val here get() = path.last()
     private var state = PrismState(emptyList(),emptyList())
@@ -82,7 +91,6 @@ class RelicPanel : AppCompatActivity() {
     private var busy = false
     private var resumed = false
     private var link = ""
-    private var refreshQuark: (() -> Unit)? = null
     private var revision = 0
     private val main = Handler(Looper.getMainLooper())
     private val folder by lazy { File(noBackupFilesDir,"Prism").absolutePath.encodeToByteArray() }
@@ -126,7 +134,7 @@ class RelicPanel : AppCompatActivity() {
         }
         setContentView(root)
         back=object:OnBackPressedCallback(false) {
-            override fun handleOnBackPressed() { if(!busy) pop() }
+            override fun handleOnBackPressed() { if(!busy)pop() }
         }
         onBackPressedDispatcher.addCallback(this,back)
         label("Opening Prism…")
@@ -163,7 +171,14 @@ class RelicPanel : AppCompatActivity() {
     private fun View.hit(title:String="",action:()->Unit) {
         if(title.isNotEmpty())contentDescription=title
         isFocusable=true
-        setOnClickListener { if(!busy)action() }
+        isSoundEffectsEnabled=false
+        setOnClickListener {
+            if(busy || !resumed)return@setOnClickListener
+            val page=here
+            val shell=scribes
+            action()
+            if(here===page && shell==scribes)root.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
         accessibilityDelegate=object:View.AccessibilityDelegate(){
             override fun onInitializeAccessibilityNodeInfo(host:View,info:android.view.accessibility.AccessibilityNodeInfo){
                 super.onInitializeAccessibilityNodeInfo(host,info);info.className="android.widget.Button"
@@ -224,7 +239,7 @@ class RelicPanel : AppCompatActivity() {
     }
     // One meter for all bounded UTF-8 inputs. No numeric or secret values
     // are interpreted as free text. A rejected edit preserves any selection.
-    private fun budget(input:EditText,limit:Int):TextView {
+    private fun budget(input:EditText,limit:Int,facets:Boolean=false):TextView {
         val meter=text("",12,dim).apply {
             gravity=Gravity.START
             setPadding(input.paddingLeft,0,0,0)
@@ -240,6 +255,9 @@ class RelicPanel : AppCompatActivity() {
         }
         input.filters=input.filters+InputFilter { src,start,end,dest,from,to ->
             if(TextBudget.fits(dest,from,to,src,start,end,limit))null
+            // Only an entire, validated public reference has a compact binary Tail.
+            else if(facets && from==0 && to==dest.length && end-start<=TextBudget.WORM &&
+                feedReference(src.subSequence(start,end).toString())!=null)null
             else {
                 if(end-start>1)say("Not enough space. Limit: $limit bytes.")
                 dest.subSequence(from,to)
@@ -399,15 +417,6 @@ class RelicPanel : AppCompatActivity() {
         val receive=here.view==Screen.Scan || here.view==Screen.Review
         line.put(plus().apply {
             isSelected=receive
-            if(receive){
-                setTextColor(Color.WHITE)
-                setShadowLayer(dp(7).toFloat(),0f,0f,themeInk)
-                background=GradientDrawable().apply {
-                    gradientType=GradientDrawable.RADIAL_GRADIENT
-                    gradientRadius=dp(26).toFloat()
-                    colors=intArrayOf(themeInk.opacity(112),themeInk.opacity(40),themeInk.opacity(0))
-                }
-            }
             hit(if(receive)"Close scanner" else "Add"){
                 if(receive){
                     if(here.view==Screen.Review)path.removeAt(path.lastIndex)
@@ -431,8 +440,9 @@ class RelicPanel : AppCompatActivity() {
     }
     private fun render(restoring:Boolean=false){
         val loc=here
+        val shellPage=loc.view==Screen.List && tab==Tab.Mowsies && scribes
+        if(!shellPage)adjustUntil=0L
         revision++
-        refreshQuark=null
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
         scanner?.Exit();scanner=null
         closeVault()
@@ -454,10 +464,14 @@ class RelicPanel : AppCompatActivity() {
             workspace.visibility=View.VISIBLE
             if(workspace.alpha<1f)workspace.animate().alpha(1f).setDuration(160).start()
         }
-        val projection=loc.view in listOf(Screen.QR,Screen.Shared,Screen.Review)
+        val projection=loc.view in listOf(Screen.QR,Screen.Shared,Screen.Review,Screen.Purge)
         scroll.animate().cancel()
-        scroll.alpha=if(projection).05f else .32f
-        scroll.animate().alpha(1f).setDuration(if(projection)220L else 160L).start()
+        scroll.alpha=when {
+            shellPage && adjustUntil>SystemClock.uptimeMillis() -> 1f
+            projection -> .05f
+            else -> .32f
+        }
+        if(scroll.alpha<1f)scroll.animate().alpha(1f).setDuration(if(projection)220L else 160L).start()
         val item=find(loc.id)
         when(loc.view){
             Screen.Clear -> Unit
@@ -471,7 +485,7 @@ class RelicPanel : AppCompatActivity() {
                 Screen.Object -> details(item,if(restoring)loc.offset else null)
                 Screen.Recipient,Screen.Scale -> pick(item)
                 Screen.Amount -> amount(item)
-                Screen.Invite -> reviewInvite(item)
+                Screen.Purge -> purge(item)
                 else -> Unit
             }
         }
@@ -514,18 +528,17 @@ class RelicPanel : AppCompatActivity() {
             gravity=Gravity.CENTER;minHeight=dp(48)
             if(!underQr)return@apply
             val restore=Runnable{text=shortKey(arc);setTextColor(dim)}
-            hit("Copy public key "+shortKey(arc)){
+            hit("Copy Arc "+shortKey(arc)){
                 try{
-                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Public key",arc))
-                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Arc",arc))
                     removeCallbacks(restore)
-                    text="Key copied";setTextColor(themeInk)
+                    text="Arc copied";setTextColor(themeInk)
                     postDelayed(restore,1150)
                 }catch(_:RuntimeException){say("Clipboard unavailable.")}
             }
         }
         add(key,2)
-        if(ambiguous(arc))label("Another Facet has the same abbreviation. Copy and compare the full keys.",14,warning)
+        if(ambiguous(arc))label("Another Facet has the same abbreviation. Copy and compare the full Arcs.",14,warning)
     }
     private fun projection(ref:ScanIdentity,received:Boolean,row:FacetRow?=null){
         val own=row?.arc==me.arc
@@ -539,9 +552,8 @@ class RelicPanel : AppCompatActivity() {
         val tile=PublicCode(this,ref.Text,themeInk).apply {
             hit("Copy "+ref.Kind+" QR"){
                 runCatching { copyImage() }.onSuccess{
-                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     caption.removeCallbacks(restore)
-                    caption.text="Copied";caption.setTextColor(themeInk)
+                    caption.text="Facet copied";caption.setTextColor(themeInk)
                     caption.postDelayed(restore,1350)
                 }.onFailure { say("Could not copy this QR.") }
             }
@@ -561,18 +573,22 @@ class RelicPanel : AppCompatActivity() {
             when{
                 mismatch -> label("That address belongs to a different kind of object.",15,warning)
                 known?.blocked==true -> label("This address is blocked.",15,warning)
-                ref.isLocator && known==null ->
-                    label("Address only. Ask for a Scale to open this Worm.",15).apply{gravity=Gravity.CENTER}
+                known!=null -> {
+                    label("Already in Prism as "+known.name,14)
+                    add(button("Open",true){if(known.arc==me.arc)home() else select(known)})
+                }
                 else -> {
-                    label(if(known==null)"Tap the address to copy the full key. Verify it before adding."
-                        else "Already in Prism as "+known.name,14)
-                    add(button("Open in Prism",true){
-                        when{
-                            known==null -> change({Relic.follow(ref.Text.encodeToByteArray())}){select(find(it)!!)}
-                            known.arc==me.arc -> home()
-                            else -> select(known)
+                    val page=here
+                    val etch=addAction("Etch into Prism",primary=true){
+                        if(here!==page)return@addAction
+                        change({Relic.follow(ref.Text.encodeToByteArray())}){arc->
+                            find(arc)?.let(::select) ?: home(Tab.Mowsies)
                         }
-                    })
+                    }
+                    // A second tap of Paste must not also approve a new Facet.
+                    etch.isEnabled=false
+                    etch.postDelayed({etch.isEnabled=true},android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
+                    scanAction(etch)
                 }
             }
         }else if(own){
@@ -599,9 +615,12 @@ class RelicPanel : AppCompatActivity() {
         }
         add(action("Pin"))
         add(action("Block"),8)
+        if(row.kind=="Field" && !row.blocked && row.held!=null){
+            add(button(if(row.purging)"Purge requested" else "Purge"){push(Screen.Purge,row.arc)},8)
+        }
         if(row.kind=="Scribe" && !row.blocked){
             val excluded=row.info=="Excluded"
-            add(button(if(excluded)"Allow in Shell" else "Exclude from Shell"){
+            add(button(if(excluded)"Allow" else "Shun"){
                 change({Relic.excludeFromShell(row.id,!excluded)}){render()}
             },8)
         }
@@ -785,17 +804,40 @@ class RelicPanel : AppCompatActivity() {
         add(button("Start over"){privatePage("Recover");recoverForm()})
     }
 
+    private fun scanAction(action:View){
+        dock.setPadding(gutter,dp(6),gutter,dp(10))
+        dock.put(action,h=dp(51))
+    }
+
     private fun receive(){
         val lens=ScanPage(this){resumed && here.view==Screen.Scan && !isFinishing}
         scanner=lens
-        lens.OnRecognized={ if(scanner===lens && here.view==Screen.Scan)push(Screen.Review,ref=it) }
+        val input=edit("Public text")
+        fun recognize(ref:ScanIdentity){
+            if(scanner!==lens || !resumed || busy || here.view!=Screen.Scan)return
+            val known=find(ref.PublicKey)
+            // Keep the local name and Merit. Neither a scan nor a paste grants access.
+            if(known!=null && !known.blocked && ref.matches(known))push(Screen.QR,known.arc)
+            else push(Screen.Review,ref=ref)
+        }
+        lens.OnRecognized=::recognize
+        lens.OnPasteTap={
+            if(scanner===lens && resumed && !busy){
+                lens.PasteQrImage()
+                if(scanner===lens)root.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
         content.put(lens,h=dp(320),gap=12)
-        add(button("Paste",true){lens.PasteQrImage()})
-        val input=bounded("Public text",TextBudget.REFERENCE)
-        add(button("Review text") {
-            val found=ScanProtocol.Recognize(input.text.toString())
-            if(found==null)say("Use a Mowsie, Field or Worm reference.") else push(Screen.Review,ref=found)
-        })
+        scanAction(button("Paste",true){lens.PasteQrImage()})
+        add(input)
+        add(budget(input,TextBudget.REFERENCE),2)
+        input.doAfterTextChanged{
+            val value=it?.toString()?.trim().orEmpty()
+            if(value.substringAfterLast(':',"").length!=64)return@doAfterTextChanged
+            val ref=ScanProtocol.Recognize(value) ?: return@doAfterTextChanged
+            // Let the IME finish its replacement before detaching this editor.
+            input.post{if(input.text.toString().trim()==value)recognize(ref)}
+        }
         lens.Enter()
     }
     private fun rename(){
@@ -808,7 +850,6 @@ class RelicPanel : AppCompatActivity() {
         add(button("Cancel"){pop()})
     }
 
-    private fun latest(row:FacetRow)=state.feed.firstOrNull{it.arc==row.arc}?.summary?:"Private Worm"
     // The amount keeps its own line and never competes with the currency name.
     private fun balance(units:Long)=text(group(units),17,themeInk,true).apply{
         textDirection=View.TEXT_DIRECTION_LTR
@@ -816,14 +857,17 @@ class RelicPanel : AppCompatActivity() {
     private fun group(value:Long)=SaltInput.group(value)
     private val order=compareBy<FacetRow>{when(it.merit){"Pin"->0;"Block"->2;else->1}}
         .thenBy{it.name.lowercase()}
-    private fun plus()=text("+",31,themeInk).apply{gravity=Gravity.CENTER}
+    private fun plus(color:Int=themeInk)=FacetButton(this,color,true,actionMark=true).apply {
+        minimumHeight=dp(49)
+    }
 
     // The label and glyph are one tap target. Full-width actions reserve
     // matching space on both sides so the word itself is centered.
-    private fun addAction(caption:String,compact:Boolean=false,action:()->Unit)=strip().apply {
-        background=pane()
+    private fun addAction(caption:String,compact:Boolean=false,primary:Boolean=false,action:()->Unit)=strip().apply {
+        val color=if(primary)dark else themeInk
+        background=if(primary)pane(themeInk,0) else pane()
         minimumHeight=dp(49)
-        val label=text(caption,16,themeInk,true).apply{gravity=Gravity.CENTER}
+        val label=text(caption,16,color,true).apply{gravity=Gravity.CENTER}
         if(compact){
             label.setPadding(dp(12),0,0,0)
             put(label,-2)
@@ -831,9 +875,10 @@ class RelicPanel : AppCompatActivity() {
             put(View(context),iconSlot,1)
             flex(label)
         }
-        // Scale sits inside a card, so account for the card's end padding.
-        put(plus().apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},
-            if(compact)iconSlot-2*cardEnd else iconSlot)
+        // A custom View with wrap_content consumes the entire bounded height
+        // of the Worm header. Size just the icon; the text can still grow.
+        put(plus(color).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},
+            if(compact)iconSlot-2*cardEnd else iconSlot,dp(49))
         hit(caption,action)
     }
     private fun symbol(row:FacetRow)=FacetButton(this,if(row.blocked)dim else themeInk,row.merit=="Pin").apply {
@@ -852,7 +897,7 @@ class RelicPanel : AppCompatActivity() {
         gravity=Gravity.CENTER_VERTICAL
         minimumHeight=dp(57)
     }
-    private fun card(row:FacetRow,detail:Boolean=false,pick:(()->Unit)?=null){
+    private fun card(row:FacetRow,detail:Boolean=false,showAddress:Boolean=true,pick:(()->Unit)?=null){
         val bar=facetBar(row,detail)
         val body=facetBody().apply{
             val field=row.kind=="Field"
@@ -862,8 +907,10 @@ class RelicPanel : AppCompatActivity() {
                 row.blocked -> Unit
                 field && row.held!=null -> put(balance(row.held))
                 field -> put(text("Awaiting state",14,dim))
-                row.person -> put(keyLabel(row.arc))
-                !detail -> put(text(latest(row),14,dim).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+                row.person -> if(showAddress)put(keyLabel(row.arc))
+                !detail -> state.wormPreview(row.arc)?.let{preview->
+                    put(text(preview,14,dim).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+                }
             }
             hit("Open "+row.name){
                 when {
@@ -875,12 +922,17 @@ class RelicPanel : AppCompatActivity() {
             }
         }
         bar.flex(body)
+        if(!row.blocked && row.kind=="Worm" && !row.needsScale){
+            bar.put(plus().apply{
+                hit("Scale "+row.name){push(Screen.Scale,row.arc)}
+            },iconSlot-2*cardEnd,dp(50))
+        }
         if(!detail){add(bar);return}
-        when{
-            row.kind=="Worm" -> bar.put(addAction("Scale",compact=true){push(Screen.Scale,row.arc)},-2)
-            row.kind=="Field" && routed -> bar.put(button("Sync"){
-                work({Relic.sync(row.id)}){say("Sync requested")}
-            },dp(66))
+        if(row.kind=="Field" && !row.purging){
+            bar.put(plus().apply{
+                refresh=true
+                hit("Sync "+row.name){work({Relic.sync(row.id)}){say("Sync requested")}}
+            },iconSlot-2*cardEnd,dp(50))
         }
         stage.setPadding(gutter,dp(10),gutter,0)
         stage.put(bar)
@@ -942,10 +994,7 @@ class RelicPanel : AppCompatActivity() {
         val row=find(arc)?:return
         if(row.kind!="Scribe" || row.blocked || busy)return
         val reserve=state.shell.action(arc,inside)?:return
-        change({Relic.reserve(row.id,reserve)}){
-            render()
-            if(!reserve)say(if(arc in state.shell.seats)"Still pinned · Now transient" else "Seat released · Still pinned")
-        }
+        change({Relic.reserve(row.id,reserve)}){redrawShell()}
     }
 
     private fun scribeCard(row:FacetRow):View{
@@ -960,7 +1009,7 @@ class RelicPanel : AppCompatActivity() {
             card.setPadding(0,dp(5),cardEnd,dp(5))
         }
         val body=facetBody().apply {
-            put(text(row.name,if(member)16 else 17,nameInk(row),true).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+            put(text(row.name,if(member)16 else 17,if(row.info=="Excluded")dim else nameInk(row),true).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END})
             val status=state.shell.status(row,link.isNotEmpty())
             put(text(status,13,dim))
             hit("Open "+row.name+", "+status){push(Screen.QR,row.arc)}
@@ -968,12 +1017,76 @@ class RelicPanel : AppCompatActivity() {
         card.flex(body)
         if(!row.blocked && row.info!="Excluded"){
             val action=if(reserved)"Release "+row.name+" and keep pinned" else "Choose "+row.name+" for Shell"
-            card.put(text(if(reserved)"−" else "+",29,themeInk,true).apply{
-                gravity=Gravity.CENTER
+            card.put(plus().apply{
+                minus=reserved
                 hit(action){moveScribe(row.arc,!reserved)}
             },iconSlot-2*cardEnd,dp(49))
         }
         return card
+    }
+
+    private fun redrawShell(){
+        val offset=scroll.scrollY
+        render()
+        val token=revision
+        scroll.doOnNextLayout{if(token==revision)scroll.scrollTo(0,offset)}
+    }
+
+    // The title and controls occupy the same row. Keep the deadline across
+    // asynchronous snapshots but never carry it to another screen.
+    private fun shellTitle(shell:ShellState):View {
+        val frame=FrameLayout(this)
+        val title=text("Shell",18,themeInk,true).apply{gravity=Gravity.CENTER}
+        val controls=strip()
+        val number=text(shell.capacity.toString(),18,themeInk,true).apply{gravity=Gravity.CENTER}
+        fun adjusting(show:Boolean,animate:Boolean){
+            val front=if(show)controls else title
+            val back=if(show)title else controls
+            front.animate().cancel();back.animate().cancel()
+            front.bringToFront()
+            front.visibility=View.VISIBLE
+            front.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            back.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            if(animate){
+                front.animate().alpha(1f).setDuration(180).start()
+                back.animate().alpha(0f).setDuration(180).withEndAction{back.visibility=View.INVISIBLE}.start()
+            }else{
+                front.alpha=1f;back.alpha=0f;back.visibility=View.INVISIBLE
+            }
+        }
+        val hide=Runnable{
+            if(frame.isAttachedToWindow && adjustUntil<=SystemClock.uptimeMillis()){
+                adjustUntil=0L
+                adjusting(false,true)
+            }
+        }
+        fun renew(){
+            adjustUntil=SystemClock.uptimeMillis()+2000
+            frame.removeCallbacks(hide)
+            frame.postDelayed(hide,2000)
+        }
+        fun resize(delta:Int,description:String)=button(if(delta<0)"‹" else "›"){
+            renew()
+            change({Relic.resizeShell(shell.capacity+delta)}){redrawShell()}
+        }.apply{
+            contentDescription=description
+            isEnabled=if(delta<0)shell.capacity>maxOf(1,shell.seats.values.count{it}) else shell.capacity<10
+            if(!isEnabled)alpha=.35f
+            background=null;textSize=25f
+        }
+        title.hit("Adjust Shell"){renew();adjusting(true,true)}
+        number.hit("Shell capacity "+shell.capacity){
+            frame.removeCallbacks(hide);adjustUntil=0L;adjusting(false,true)
+        }
+        controls.put(resize(-1,"Fewer Shell seats"),iconSlot,dp(49))
+        controls.flex(number,dp(49))
+        controls.put(resize(1,"More Shell seats"),iconSlot,dp(49))
+        frame.addView(controls,-1,dp(49))
+        frame.addView(title,-1,dp(49))
+        val left=adjustUntil-SystemClock.uptimeMillis()
+        adjusting(left>0,false)
+        if(left>0)frame.postDelayed(hide,left)
+        return frame
     }
 
     private fun scribeShell(list:List<FacetRow>){
@@ -982,27 +1095,18 @@ class RelicPanel : AppCompatActivity() {
             background=pane(0x99102238.toInt(),themeInk.opacity(125))
             setPadding(0,0,0,dp(8))
         }
-        val top=strip()
-        fun resize(delta:Int,title:String)=button(if(delta<0)"‹" else "›"){
-            change({Relic.resizeShell(shell.capacity+delta)}){render()}
-        }.apply{
-            contentDescription=title
-            isEnabled=if(delta<0)shell.capacity>maxOf(1,shell.seats.values.count{it}) else shell.capacity<10
-            if(!isEnabled)alpha=.35f
-            background=null;textSize=25f
-        }
-        top.put(resize(-1,"Fewer Shell seats"),iconSlot)
-        top.flex(text("Shell  ·  "+shell.count+"/"+shell.capacity,18,themeInk,true).apply{gravity=Gravity.CENTER})
-        top.put(resize(1,"More Shell seats"),iconSlot)
-        inside.put(top)
+        inside.put(shellTitle(shell))
         if(shell.count==0)inside.put(text("Add Scribes",15,dim).apply{gravity=Gravity.CENTER},-1,dp(44))
         list.filter{it.arc in shell.seats}.sortedByDescending{shell.reserved(it.arc)}
             .forEach{inside.put(scribeCard(it),gap=4)}
         add(inside)
-        for(s in state.stock)add(button("Add "+s.name+" to Shell"){
-            change({Relic.pinDefault(s.arc.encodeToByteArray())}){render()}
+        // Upgrade offers use the same compact name + action as other rows.
+        for(s in state.stock)add(addAction(s.name){
+            change({Relic.pinDefault(s.arc.encodeToByteArray())}){redrawShell()}
         },gap=6)
-        list.filter{it.arc !in shell.seats}.forEach{add(scribeCard(it),gap=8)}
+        list.filter{it.arc !in shell.seats}.sortedBy{
+            when {it.blocked -> 2; it.info=="Excluded" -> 1; else -> 0}
+        }.forEach{add(scribeCard(it),gap=8)}
     }
 
     private fun listing(){
@@ -1053,6 +1157,10 @@ class RelicPanel : AppCompatActivity() {
             return
         }
         val worm=row.kind=="Worm"
+        if(row.needsScale){
+            label("You need a Scale to view this Worm.",16).gravity=Gravity.CENTER
+            return
+        }
         if(!worm && row.held==null){
             label("Public reference only. No Singularity or balance has been received.",15)
             return
@@ -1067,14 +1175,14 @@ class RelicPanel : AppCompatActivity() {
                     else for((name,item) in items){
                         val own=item.sender==me.arc
                         val ref=item.facet
-                        if(ref==null)event(item.text,name,own)
-                        else add(sharedCard(ref,sender=name,own=own))
+                        if(ref==null || item.kind=="Quark")event(item.text,name,own)
+                        if(ref!=null)add(sharedCard(ref,sender=if(item.kind=="Quark")null else name,own=own),if(item.kind=="Quark")3 else 10)
                     }
                     scroll.doOnNextLayout { if(serial==revision)scroll.scrollTo(0,returnY?:content.height) }
                 }.onFailure{label("Unable to load Tails.")}
             }
         }
-        composer(row,worm)
+        if(row.purging)label("Requesting a replacement Singularity…") else composer(row,worm)
     }
     private fun draft(row:FacetRow)=drafts.getOrPut(row.arc){Draft()}
     /** Public Facets can be inspected here but never followed merely by arriving. */
@@ -1124,7 +1232,7 @@ class RelicPanel : AppCompatActivity() {
     }
     private fun feedReference(value:String):ScanIdentity? {
         val text=value.trim()
-        if(!text.startsWith("Field:") && !text.startsWith("Mowsie:"))return null
+        if(!text.startsWith("Field:") && !text.startsWith("Mowsie:") && !text.startsWith("Worm:"))return null
         return ScanProtocol.Recognize(text)
     }
     private fun composerButton(caption:String,primary:Boolean=false,amount:Boolean=false,action:()->Unit)=
@@ -1145,7 +1253,7 @@ class RelicPanel : AppCompatActivity() {
             }
             val units=d.amount
             val line=strip()
-            line.flex(composerButton(recipient.name+"\n"+recipient.shortArc){push(Screen.Recipient,row.arc)},dp(50))
+            line.flex(composerButton(recipient.name){push(Screen.Recipient,row.arc)},dp(50))
             line.put(View(this),dp(6),1)
             line.flex(composerButton(units?.let{group(it)}?:"Amount",units==null,true){
                 push(Screen.Amount,row.arc)
@@ -1154,89 +1262,92 @@ class RelicPanel : AppCompatActivity() {
             if(units==null)return
             QuarkSelection(row,recipient,units)
         }
-        val input=edit(if(worm)"Feed…" else "Message · optional",initial=d.body)
-        val count=budget(input,if(worm)TextBudget.WORM else TextBudget.QUARK)
-        val line=strip()
+        val input=edit(if(worm)"Feed…" else "Message…").apply {
+            setSingleLine(false)
+            setHorizontallyScrolling(false)
+            maxLines=5
+            gravity=Gravity.CENTER_VERTICAL or Gravity.START
+            background=null
+            setPadding(dp(13),dp(10),dp(4),dp(10))
+            if(payment!=null){
+                // Keep visual wrapping but ask the IME for Send, even for a blank memo.
+                setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+                imeOptions=EditorInfo.IME_ACTION_SEND
+            }else imeOptions=EditorInfo.IME_ACTION_NONE
+            setText(d.body)
+            setSelection(length())
+        }
+        val count=budget(input,if(worm)TextBudget.WORM else TextBudget.QUARK,facets=true)
         val slot=FrameLayout(this).apply {addView(input,-1,-2)}
+        val action=plus()
+        val drawn=revision
         var attachment:ScanIdentity?=null
-        val paste=if(worm)plus().apply{
-            background=pane()
-            hit("Paste into Worm"){
-                if(attachment==null)pasteFeed(input) else input.text.clear()
+        var sendAfter=0L
+        fun submit(){
+            if(!resumed || busy || drawn!=revision || drafts[row.arc]!==d ||
+                !action.isAttachedToWindow || !action.hasWindowFocus() || SystemClock.uptimeMillis()<sendAfter)return
+            val body=attachment?.Text?:d.body
+            if(payment!=null){
+                if(d.recipient!=payment.recipient.arc || d.amount!=payment.units)return
+                val problem=payment.unavailable(state,routed)
+                if(problem!=null)say(problem) else sendQuark(payment,body.encodeToByteArray())
+            }else if(body.isNotBlank()){
+                work({
+                    Relic.note(row.id,body.encodeToByteArray())
+                    runCatching {Relic.snapshot()}
+                }){ updated->
+                    updated.onSuccess{state=it}
+                    if(d.body==body || attachment?.Text==body)d.body=""
+                    render()
+                    if(!routed)say("Saved locally")
+                }
             }
-        }else null
+        }
         fun preview(value:String){
-            if(!worm || paste==null)return
             val ref=feedReference(value)
+            action.send=value.isNotEmpty()
+            action.contentDescription=when{
+                value.isEmpty() -> "Paste"
+                worm -> "Send to "+row.name
+                else -> "Send Quark: "+group(payment!!.units)+" "+row.currency+" to "+payment.recipient.name
+            }
             if(ref==attachment)return
             attachment=ref
-            // A typed Facet is a whole message, never a caption or grant of access.
             if(slot.childCount>1)slot.removeViewAt(1)
-            if(ref==null){
-                paste.text="+";paste.contentDescription="Paste into Worm"
-                input.visibility=View.VISIBLE;count.visibility=View.VISIBLE
-            }else{
+            input.visibility=if(ref==null)View.VISIBLE else View.GONE
+            count.visibility=input.visibility
+            if(ref!=null){
                 getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
-                paste.text="−";paste.contentDescription="Remove Facet"
-                input.visibility=View.GONE;count.visibility=View.GONE
-                slot.addView(sharedCard(ref,true),-1,-2)
+                val card=sharedCard(ref,true)
+                card.put(plus().apply {
+                    minus=true
+                    hit("Remove Facet"){input.text.clear()}
+                },dp(48),dp(48))
+                slot.addView(card,-1,-2)
             }
         }
-        input.doAfterTextChanged{d.body=it.toString();preview(d.body)}
-        preview(d.body)
-        line.flex(slot)
-        slot.addOnLayoutChangeListener{_,left,_,_,_,_,_,_,_->
-            count.setPadding(left+input.paddingLeft,0,0,0)
-        }
-        line.put(View(this),dp(6),1)
-        val drawn=revision
-        val send=button("➤",true){
-            if(payment!=null){
-                // Only the visible draft can authorize a payment, never a stale click.
-                if(!resumed || drawn!=revision || drafts[row.arc]!==d ||
-                    d.recipient!=payment.recipient.arc || d.amount!=payment.units)return@button
-                payment.unavailable(state,routed)?.let{say(it);return@button}
-                sendQuark(payment,d.body.encodeToByteArray())
-                return@button
-            }
-            if(d.body.isBlank())return@button
-            val message=attachment?.Text?:d.body
-            val bytes=message.encodeToByteArray()
-            change({Relic.note(row.id,bytes)}){
-                d.body="";render()
-                say(if(!routed)"Saved locally" else "Local Tail saved · Receipt unconfirmed")
-            }
-        }
-        if(payment==null)send.contentDescription="Feed Worm"
-        else {
-            send.contentDescription="Send Quark: "+group(payment.units)+" "+row.currency+" to "+payment.recipient.name
-            val notice=text("",13,warning)
-            dock.put(notice)
-            // Keep the route and balance current without closing a focused memo editor.
-            refreshQuark={
-                val problem=payment.unavailable(state,routed)
-                send.isEnabled=problem==null
-                send.alpha=if(problem==null)1f else .45f
-                val message=problem ?: when {
-                    ambiguous(payment.recipient.arc) || ambiguous(row.arc) ->
-                        "Matching short addresses. Check the full keys in Facets."
-                    link=="remembered" -> "Last known route only · No live heartbeat"
-                    else -> null
-                }
-                notice.text=message
-                notice.visibility=if(message==null)View.GONE else View.VISIBLE
-            }
-            refreshQuark?.invoke()
-        }
-        line.put(send,iconSlot,dp(50))
-        if(paste!=null){
-            line.put(View(this),dp(6),1)
-            line.put(paste,iconSlot,dp(50))
-        }
-        dock.put(line,gap=if(worm)0 else 6);dock.put(count,gap=2)
         input.setOnFocusChangeListener{_,focus->
             if(focus)scroll.postDelayed({if(input.hasFocus())scroll.scrollTo(0,content.height)},280)
         }
+        input.doAfterTextChanged{d.body=it.toString();preview(d.body)}
+        if(payment!=null)input.setOnEditorActionListener{editor,code,key->
+            if(submitsQuark(code,key) && editor.hasFocus() && editor.isShown && attachment==null)submit()
+            true
+        }
+        action.hit {
+            if(d.body.isEmpty()){
+                sendAfter=SystemClock.uptimeMillis()+android.view.ViewConfiguration.getDoubleTapTimeout()
+                pasteFeed(input)
+            }else submit()
+        }
+        preview(d.body)
+        dock.put(strip().apply{
+            background=pane(0xe713253e.toInt())
+            gravity=Gravity.BOTTOM
+            flex(slot)
+            put(action,iconSlot,dp(50))
+        },gap=if(worm)0 else 6)
+        dock.put(count,gap=2)
     }
     private fun sendQuark(payment:QuarkSelection,memo:ByteArray){
         work({
@@ -1254,13 +1365,34 @@ class RelicPanel : AppCompatActivity() {
     }
     private fun pick(row:FacetRow) {
         val scale=here.view==Screen.Scale
-        title(if(scale)"Scale · "+row.name else "Recipient")
+        title(if(scale)"Scale "+row.name else "Recipient")
+        val page=here
+        // The opening tap must never also authorize a Scale on the next screen.
+        val ready=SystemClock.uptimeMillis()+android.view.ViewConfiguration.getDoubleTapTimeout()
         val list=state.rows.filter{it.person && !it.blocked}.sortedWith(order)
         if(list.isEmpty())label("Use + to add a Mowsie first.")
-        list.forEach{target->card(target){
-            val d=draft(row)
-            d.recipient=target.arc
-            if(scale)push(Screen.Invite,row.arc) else pop()
+        // A shared name must still be distinguishable before choosing a recipient.
+        val names=list.groupingBy{it.name.lowercase()}.eachCount()
+        list.forEach{target->card(target,showAddress=names[target.name.lowercase()]!=1){
+            if(here!==page)return@card
+            if(!scale){
+                draft(row).recipient=target.arc
+                pop()
+            }else if(SystemClock.uptimeMillis()>=ready){
+                val current=find(target.arc)
+                if(current==null || current.blocked || !current.person || current.name!=target.name ||
+                    find(row.arc)?.let{it.needsScale || it.blocked}!=false){
+                    say("Choose an available recipient.");render()
+                }else if(!routed)say("No Scribe route yet.")
+                else work({
+                    Relic.scale(row.id,target.id)
+                    runCatching {Relic.snapshot()}
+                }){updated->
+                    updated.onSuccess{state=it}
+                    pop()
+                    say("Scale sent to "+target.name)
+                }
+            }
         }}
         add(button("Cancel"){pop()})
     }
@@ -1278,50 +1410,31 @@ class RelicPanel : AppCompatActivity() {
         add(button("Cancel"){pop()})
         n.post { if(n.isAttachedToWindow){n.requestFocus();getSystemService(InputMethodManager::class.java).showSoftInput(n,0)} }
     }
-    private fun reviewCard(row:FacetRow){
-        val bar=facetBar(row,true)
-        bar.flex(facetBody().apply {
-            put(text(row.name,18,ink,true))
-            if(row.person)put(keyLabel(row.arc))
-        })
-        bar.put(text("→",24,themeInk).apply{gravity=Gravity.CENTER},dp(39))
-        bar.hit("Inspect "+row.name){push(Screen.QR,row.arc)}
-        add(bar)
-    }
-    private fun reviewInvite(row:FacetRow){
-        val d=draft(row)
-        val target=find(d.recipient)
-        title("Share Worm access?")
-        if(target==null || !target.person){
-            label("Recipient unavailable.");add(button("Back"){pop()});return
-        }
-        reviewCard(row)
-        reviewCard(target)
-        label("A Scale grants access to the private Worm, including retained messages. Verify the recipient.")
-        val unavailable=when{
-            row.blocked || target.blocked -> "Blocked Facet. Nothing has been sent."
-            !routed -> "Review only · No Scribe route. Nothing has been sent."
-            else -> null
-        }
-        if(ambiguous(target.arc) || ambiguous(row.arc))
-            label("Two keys share an abbreviation. Copy and compare full keys before proceeding.",14,warning)
-        if(unavailable!=null)label(unavailable,14,warning)
-        else if(link=="remembered")label("Last known route only. No live heartbeat. Receipt is not confirmed.",14,warning)
-        else label("Check the recipient before sending. Local admission does not confirm delivery.",14)
-        val confirm=button("Send Scale",true){
-            // Selection and authorization use the full identifiers, never labels.
-            if(unavailable!=null || !routed || find(target.arc)?.blocked!=false ||
-                find(row.arc)?.blocked!=false || d.recipient!=target.arc){
-                say("Check the Facets and Shell again.");return@button
-            }
-            change({Relic.scale(row.id,target.id)}){
-                select(find(row.arc)!!)
-                say("Scale dispatched · Receipt unconfirmed")
+    private fun purge(row:FacetRow){
+        title("Purge "+row.name)
+        val from=row.continuum.toIntOrNull()
+        if(row.purging)label("Requesting a replacement Singularity…",16).gravity=Gravity.CENTER
+        else if(from==null || row.blocked)label("Field unavailable.")
+        else {
+            val next=(from/10+1)*10
+            if(next>65535)label("Continuum limit reached.")
+            else {
+                label("Continuum "+group(from.toLong())+" → "+group(next.toLong())+" of 65,535",18,themeInk,true)
+                    .gravity=Gravity.CENTER
+                label("Your Prism will request a replacement Singularity from your current Scribes. Your Continuum advances on acceptance.",16,ink)
+                    .gravity=Gravity.CENTER
+                val page=here
+                val confirm=button("Purge"){
+                    if(here!==page)return@button
+                    if(!routed)say("No Scribe route yet.")
+                    else change({Relic.purge(row.id,from)}){pop();say("Purge requested")}
+                }
+                confirm.isEnabled=false
+                confirm.postDelayed({confirm.isEnabled=true},android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
+                add(confirm)
             }
         }
-        if(unavailable!=null){confirm.isEnabled=false;confirm.alpha=.45f}
-        add(confirm)
-        add(button("Back"){pop()})
+        add(button(if(row.purging)"Back" else "Cancel"){pop()})
     }
 
     // enter() may finish before or after onResume. Only one foreground
@@ -1352,12 +1465,12 @@ class RelicPanel : AppCompatActivity() {
                         if(!busy && version==revision && (projection!=state || next!=link)){
                             val animated=projection.feed!=state.feed
                             link=next;state=projection
-                            if(here.view in listOf(Screen.List,Screen.Object,Screen.Invite)
+                            if(here.view in listOf(Screen.List,Screen.Object,Screen.Purge)
                                 && !content.hasFocus() && !dock.hasFocus()){
                                 val offset=scroll.scrollY
                                 render()
                                 scroll.post {scroll.scrollTo(0,offset)}
-                            }else refreshQuark?.invoke()
+                            }
                             if(animated)glass.pulse()
                         }
                         main.postDelayed(this,350)
@@ -1369,7 +1482,6 @@ class RelicPanel : AppCompatActivity() {
     private fun pauseProjection(){
         if(link.isEmpty())return
         generation++;link=""
-        refreshQuark?.invoke()
         main.removeCallbacks(pump)
         worker.execute {runCatching{Relic.pauseProjection()}.onFailure{
             main.post {if(!isDestroyed)say("Check local storage. Could not finish saving.")}

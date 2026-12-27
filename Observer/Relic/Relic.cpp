@@ -1,69 +1,55 @@
 #include "Observer/Interface/Interface.hpp"
 #include "Observer/Relic/ShellView.hpp"
-#include <numeric>
+#include <set>
 
 namespace Mowsie {
 
+    const std::vector<Core::Key>& Interface::ShellRows() {
+        std::set<Core::Key> available;
+        for(const auto& key:Geometry.Scribes())
+            if(!Custody.OwnsKey(key) && !Geometry.Blocked(key))available.insert(key);
 
+        // While browsing, keep existing names in place and rank only newcomers.
+        if(Tab==0 && !TraceOpen && InPage && Selection>=100)
+            std::erase_if(FrozenShell,[&](const auto& key){return !available.erase(key);});
+        else FrozenShell.clear();
 
-    std::vector<Interface::ShellEntry> Interface::ShellRows() const {
-        std::vector<ShellEntry> rows;
-        for(const auto& key:Geometry.Scribes()){
-            if(Custody.OwnsKey(key))continue;
-            if(!Geometry.Blocked(key))rows.push_back({key});
-        }
-        std::stable_sort(rows.begin(),rows.end(),[&](const auto& a,const auto& b){
-            const bool sx=Geometry.Reserved(a.Signed),sy=Geometry.Reserved(b.Signed);
-            if(sx!=sy)return sx>sy;
-            const bool bx=Geometry.ShellBlocked(a.Signed),by=Geometry.ShellBlocked(b.Signed);
-            if(bx!=by)return !bx;
-            {
-                const auto rate=[&](const auto& key){const auto it=ScribeRank.find(key);return it==ScribeRank.end()?0ul:it->second;};
-                if(rate(a.Signed)!=rate(b.Signed))return rate(a.Signed)>rate(b.Signed);
-            }
-            return a.Signed<b.Signed;
+        const auto start=FrozenShell.size();
+        FrozenShell.insert(FrozenShell.end(),available.begin(),available.end());
+        const auto rate=[&](const auto& key){
+            const auto it=ScribeRank.find(key);
+            return it==ScribeRank.end()?std::size_t{}:it->second;
+        };
+        std::sort(FrozenShell.begin()+start,FrozenShell.end(),[&](const auto& a,const auto& b){
+            const bool chosen=Geometry.Reserved(a),otherChosen=Geometry.Reserved(b);
+            if(chosen!=otherChosen)return chosen;
+            const bool blocked=Geometry.ShellBlocked(a),otherBlocked=Geometry.ShellBlocked(b);
+            if(blocked!=otherBlocked)return !blocked;
+            const auto x=rate(a),y=rate(b);
+            return x!=y?x>y:a<b;
         });
-        const bool shellInside=Tab==0&&!TraceOpen&&InPage&&Selection>=100;
-        if(!shellInside){FrozenShell.clear();return rows;}
-        if(FrozenShell.empty()){
-            for(const auto& row:rows)FrozenShell.push_back(row.Signed);
-        }else{
-            FrozenShell.erase(std::remove_if(FrozenShell.begin(),FrozenShell.end(),[&](const auto& key){
-                return std::none_of(rows.begin(),rows.end(),[&](const auto& row){return row.Signed==key;});
-            }),FrozenShell.end());
-            for(const auto& row:rows)
-                if(std::find(FrozenShell.begin(),FrozenShell.end(),row.Signed)==FrozenShell.end())
-                    FrozenShell.push_back(row.Signed);
-        }
-        std::vector<ShellEntry> frozen;
-        for(const auto& key:FrozenShell)frozen.push_back({key});
-        return frozen;
+        return FrozenShell;
     }
 
-
-    void Interface::FocusShellRow(int index,int visible) {
-        const int row=std::clamp(index,0,std::max(0,static_cast<int>(ShellRows().size())-1));
+    void Interface::FocusShellRow(int row) {
+        if(row<0){Selection=25;return;}
+        if(row>=static_cast<int>(ShellRows().size()))return;
         Selection=100+row;
-        if(row<ShellScroll)ShellScroll=row;
-        if(row>=ShellScroll+visible)ShellScroll=row-visible+1;
+        ShellScroll=std::clamp(ShellScroll,row-cachedShellCapacity+1,row);
     }
-
 
     void Interface::SelectShellEntry() {
-        auto rows=ShellRows();
+        const auto& rows=ShellRows();
         const int index=Selection-100;
         if(index<0||index>=static_cast<int>(rows.size()))return;
-        const auto chosen=rows[static_cast<std::size_t>(index)];
-        {
-            const auto key=chosen.Signed;
-            try{
-                const auto next=Geometry.Reserved(key)?Relic::Mode::Blocked:
-                    Geometry.ShellBlocked(key)?Relic::Mode::Transient:Relic::Mode::Retained;
-                SetShellInterest(key,next);
-                ShellFlashSelection=Selection;ShellFlashUntil=Clock::now()+Flux<6>;
-            }catch(const std::exception& e){Note(e.what());}
-            return;
-        }
+        const auto& key=rows[index];
+        try{
+            const auto next=Geometry.Reserved(key)?Relic::Mode::Blocked:
+                Geometry.ShellBlocked(key)?Relic::Mode::Transient:Relic::Mode::Retained;
+            SetShellInterest(key,next);
+            ShellFlashSelection=Selection;
+            ShellFlashUntil=Clock::now()+Flux<6>;
+        }catch(const std::exception& e){Note(e.what());}
     }
 
     void Interface::ToggleScribe() {
@@ -95,10 +81,8 @@ namespace Mowsie {
         const bool heartbeatFlash=ShellFlashSelection==24&&Clock::now()<ShellFlashUntil;
         c.Panel(4,6,"",heartbeatFocused||heartbeatFlash);
         const auto ownName=ClipCells(Settings.MowsieName,16);
-        // This meter shows our chosen + transient occupancy. The heartbeat
-        // still advertises Origin saturation, not this Observer's seat budget.
-        const auto load=PercentText(100.0*static_cast<double>(Geometry.Shell().size()) /
-                                    static_cast<double>(Geometry.ShellCapacity()));
+        // The heartbeat advertises occupied Origins, independent of Shell seats.
+        const auto load=PercentText(Geometry.Saturation());
         const int half=std::min(centerColumn-20,c.Width-16-centerColumn);
         std::string arc=Custody.PublicArc()?Core::Hex(*Custody.PublicArc()):std::string{};
         int arcX=Canvas::CenterX(c.Width,static_cast<int>(arc.size()));
@@ -121,8 +105,7 @@ namespace Mowsie {
         const int nameLeft=ShellView::NameStart(centerColumn,ShellView::NameCells);
         const int nameRight=nameLeft+ShellView::NameCells-1;
         c.TopNotch(shellTop,"  Shell  ",InPage&&Selection==25,shellRail,25);
-        const auto shellRows=ShellRows();
-        if(!shellInside)for(const auto& entry:shellRows)FrozenShell.push_back(entry.Signed);
+        const auto& shellRows=ShellRows();
         const int capacity=std::max(1,shellBottom-shellTop-4);
         const auto drawTraffic=[&](int y,Meter meter){
             c.EdgeFlowMeter(y,2,nameLeft-3,meter.Rx,true);
@@ -138,20 +121,17 @@ namespace Mowsie {
         ShellScroll=std::clamp(ShellScroll,0,std::max(0,rowCount-capacity));
         // Both directions use the same measured aggregate link scale.
         for(int index=0;index<capacity&&ShellScroll+index<rowCount;++index){
-            const auto& entry=shellRows[static_cast<std::size_t>(ShellScroll+index)];
+            const auto& key=shellRows[static_cast<std::size_t>(ShellScroll+index)];
             const bool focused=focusVisible(100+ShellScroll+index);
-            std::string name;
-            {
-                if(const auto* label=Geometry.NameFor(entry.Signed))name=*label;
-            }
+            const auto* name=Geometry.NameFor(key);
             const int y=shellTop+3+index;
-            const auto shown=ClipCells(name,ShellView::NameCells);
+            const auto shown=ClipCells(name?*name:"",ShellView::NameCells);
             const int nameX=ShellView::NameStart(centerColumn,CellMetrics::ScreenCells(shown));
             c.Target(nameLeft,y,nameRight,y,100+ShellScroll+index,true);
-            const auto mark=Geometry.Reserved(entry.Signed)?Canvas::ScribeMark::Pinned:
-                Geometry.ShellBlocked(entry.Signed)?Canvas::ScribeMark::Blocked:Canvas::ScribeMark::Unpinned;
-            c.PutScribe(y,nameX,shown,entry.Signed.front(),mark,focused);
-            const auto meter=ScribeMeters.find(entry.Signed);
+            const auto mark=Geometry.Reserved(key)?Canvas::ScribeMark::Pinned:
+                Geometry.ShellBlocked(key)?Canvas::ScribeMark::Blocked:Canvas::ScribeMark::Unpinned;
+            c.PutScribe(y,nameX,shown,key.front(),mark,focused);
+            const auto meter=ScribeMeters.find(key);
             drawTraffic(y,meter==ScribeMeters.end()?Meter{}:meter->second);
         }
         // Passive corner readouts share the inverted Title rail.
@@ -200,10 +180,9 @@ namespace Mowsie {
     }
 
     void Interface::NavigateRelicVertical(bool down) {
-        const int count=static_cast<int>(ShellRows().size());
         if(Selection==24){if(down)Selection=25;else{InPage=false;Selection=0;}}
         else if(Selection==25){Selection=down?28:24;}
-        else if(Selection>=100){const int row=Selection-100+(down?1:-1);if(row<0)Selection=25;else if(row<count)FocusShellRow(row,cachedShellCapacity);}
+        else if(Selection>=100)FocusShellRow(Selection-100+(down?1:-1));
         else if(Selection==28){if(!down)Selection=25;}
     }
 

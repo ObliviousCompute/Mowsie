@@ -13,6 +13,7 @@ using namespace Relic;
 struct Row {
     std::string Kind, Name, Arc, Info, Share;
     std::string ModeName, Currency, Held, Mass;
+    std::string Continuum{};
 };
 
 inline void Require(bool ok,const char* message) {
@@ -74,7 +75,9 @@ class Session {
             else if(local.Udp && p.Resolved(key))row.Info="Live";
             else if(p.ScribeEndpoint(key))row.Info="Ready";
         }
+        if(kind==SharedKind::Worm && !p.HasWorm(key))row.Info="Locator";
         if(kind==SharedKind::Field && local.Geometry.HasField(key)){
+            row.Continuum=p.Purging(key)?"pending":std::to_string(p.Continuum(key,me));
             const auto d=local.Geometry.Describe(key);
             row.Currency=d.Currency;row.Held=std::to_string(d.Held);row.Mass=std::to_string(d.Mass);
             row.Info=std::to_string(d.Held)+" "+d.Currency+" / "+std::to_string(d.Mass)+" total";
@@ -154,6 +157,9 @@ public:
         for(const auto& [arc,name]:p.Named()) {
             if(arc==me)continue;
             switch(p.Classification(arc)){
+                case FacetKind::Worm:
+                    if(!p.HasWorm(arc))out.push_back(Reference(SharedKind::Worm,arc,name));
+                    break;
                 case FacetKind::Field: out.push_back(Reference(SharedKind::Field,arc,name)); break;
                 case FacetKind::Scribe:
                 case FacetKind::Mowsie: out.push_back(Reference(SharedKind::Mowsie,arc,name)); break;
@@ -164,11 +170,13 @@ public:
     }
     std::string Follow(std::string_view text) {
         const auto item=DecodeShared(text);
-        Require(bool(item),"Use a Mowsie or Field reference.");
+        Require(bool(item),"Use a Mowsie, Field or Worm reference.");
         Require(item->Address!=me,"This is your own address.");
         auto& p=local.Geometry;
-        Require(!p.Contains(item->Address),"This address is already in Prism.");
-        Require(p.FacetCount()<Prism::FacetLimit,"Prism is full.");
+        const auto* label=p.NameFor(item->Address);
+        Require(!label || label->empty(),"This Arc is already in Prism.");
+        Require(Compatible(item->Kind,p.Classification(item->Address)) && !p.Blocked(item->Address),"That Arc is unavailable.");
+        Require(p.Contains(item->Address) || p.FacetCount()<Prism::FacetLimit,"Prism is full.");
         if(!local.Follow(*item))throw std::runtime_error("save");
         return Core::Hex(item->Address);
     }
@@ -201,11 +209,7 @@ public:
         // reference is a Facet; surrounding prose remains ordinary text.
         if(auto ref=DecodeShared(text)){
             Require(!p.Blocked(ref->Address),"This Facet is blocked.");
-            Require(!p.HasWorm(ref->Address),"A private Worm is not a public Facet.");
-            const auto type=p.Classification(ref->Address);
-            Require(type==FacetKind::Unknown ||
-                    (type==FacetKind::Field)==(ref->Kind==SharedKind::Field),
-                    "That address belongs to a different kind of Facet.");
+            Require(Compatible(ref->Kind,p.Classification(ref->Address)),"That Arc belongs to a different kind of Facet.");
             msg.Kind=WormKind::Facet;
             msg.Payload=std::move(ref->Wire);
         }else{
@@ -234,7 +238,7 @@ public:
         const auto* name=p.NameFor(key);
         const auto kind=p.Classification(key);
         Require(key!=me && name && (kind==FacetKind::Mowsie || kind==FacetKind::Scribe ||
-            kind==FacetKind::Field || p.HasWorm(key)),"Choose a Facet, not your Prism.");
+            kind==FacetKind::Field || kind==FacetKind::Worm),"Choose a Facet, not your Prism.");
         Require(mode=="Pin" || mode=="Align" || mode=="Block","Unknown Merit.");
         const auto old=p.State(key);
         if(!local.SetFacetInterest(key,mode=="Pin"?Mode::Retained:mode=="Block"?Mode::Blocked:Mode::Transient,*name)){
@@ -330,7 +334,17 @@ public:
     void Sync(const Core::Key& field){
         RequireRoute();
         Require(local.Geometry.Classification(field)==FacetKind::Field && !local.Geometry.Blocked(field),"Choose a Field.");
+        Require(!local.Geometry.Purging(field),"Purge already requested.");
         local.RequestField(field);
+    }
+    void Purge(const Core::Key& field,int expected){
+        RequireRoute();
+        auto& p=local.Geometry;
+        Require(p.HasField(field) && !p.Blocked(field) && !p.Purging(field),"Choose an active Field.");
+        const auto cusp=p.Continuum(field,me);
+        Require(expected>=0 && static_cast<unsigned>(expected)==cusp,"Continuum changed. Check the Field.");
+        Require((cusp/10+1)*10<=UINT16_MAX,"Continuum limit reached.");
+        local.RequestField(field,true);
     }
     void Recipient(const Core::Key& key) const {
         auto& p=local.Geometry;
@@ -354,8 +368,13 @@ public:
         auto& p=local.Geometry;
         Require(p.HasField(field) && !p.Blocked(field) && local.Custody.CanSign(field,me),"Field unavailable.");
         Require(amount>0 && amount<=UINT32_MAX && static_cast<std::uint64_t>(amount)<=p.Balance(field,me),"Check the amount and balance.");
-        Require(text.size()<=Core::InlineTextBytes && Core::ValidUtf8(text),"Use up to 54 UTF-8 bytes.");
-        const auto outcome=local.Submit({field,me,to,static_cast<std::uint64_t>(amount),text,false});
+        auto payload=text;
+        if(const auto ref=DecodeShared(text)){
+            Require(!p.Blocked(ref->Address) && Compatible(ref->Kind,p.Classification(ref->Address)),"Facet unavailable.");
+            payload.assign(1,static_cast<char>(Core::FacetMarker));
+            payload.append(reinterpret_cast<const char*>(ref->Wire.data()),ref->Wire.size());
+        }else Require(text.size()<=Core::InlineTextBytes && Core::ValidUtf8(text),"Use up to 54 UTF-8 bytes.");
+        const auto outcome=local.Submit({field,me,to,static_cast<std::uint64_t>(amount),payload,false});
         Require(outcome.Result==Core::Notice::Advanced || outcome.Result==Core::Notice::Collapsed,
                 "Not admitted locally. Check the Field before retrying.");
         local.Flush();
@@ -383,8 +402,11 @@ public:
         out.push_back(Render(tail));
         if(typed){
             const auto* m=std::get_if<WormMessage>(&tail.Evidence);
-            if(m)out.emplace_back(m->Kind==WormKind::Facet?"Facet":"");
-            else out.emplace_back(std::holds_alternative<Core::Quark>(tail.Evidence)?"Quark":"AntiMatter");
+            if(m)out.emplace_back(m->Kind==WormKind::Facet?"Facet":m->Kind==WormKind::Scale?"Scale":"");
+            else if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence)){
+                const auto ref=DecodeEvidenceReference(Core::FacetPayload(q->Tail));
+                out.emplace_back(ref?"Quark:"+EncodeShared(*ref):"Quark");
+            }else out.emplace_back("AntiMatter");
         }
     }
     // Arrival order, not a new ledger. A Worm prefix is a hint, not proof of identity.

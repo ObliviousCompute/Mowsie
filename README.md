@@ -26,12 +26,18 @@ On first launch, Mowsie contacts [**`MrScuttleButtons`**](./Invoke), a Scribe wh
 
 ## Android · ARM64 test app
 
-On [Mowsie.com](https://mowsie.com/), tap **CHEESY** to download the test APK.
-The [Android Observer](./APK-Observer/) uses the same C++ Relic as Linux.
-Opening a profile starts projection to the Shell automatically.
+On [Mowsie.com](https://mowsie.com/), tap **CHEESY** for the **ARM64 test APK**
+(build 8, 3.91 MiB). The [Android Observer](./APK-Observer/) uses the same
+C++ Relic as Linux. Opening a profile starts projection automatically.
 
-Use test data only. The app has no password. A Quark sends as soon as you
-tap the arrow. Sharing a private Worm still asks before granting access.
+A **Facet** shares a public Mowsie, Field or Worm reference. Paste one into
+a Quark or a Worm, check the card, then tap the arrow. **Etch into Prism**
+requests the reference. Only a **Scale** grants access to a private Worm.
+
+**Use test data only.** This test app has no app password. Sending a
+Quark or choosing a Scale recipient takes effect without a second
+confirmation. Update the Scribes and both clients before sharing a Worm
+Facet in a Quark: older Relics reject the new attachment type.
 
 ---
 

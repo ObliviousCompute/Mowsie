@@ -69,7 +69,7 @@ namespace Mowsie {
                 else if(FieldMatrixFocus==1)CopyMatrixLog();
                 else CopyMatrixLine();
             }else if(Selection==24)ToggleScribe();
-            else if(Selection==25){if(!ShellRows().empty())FocusShellRow(0,cachedShellCapacity);}
+            else if(Selection==25)FocusShellRow(0);
             else if(Selection>=100){SelectShellEntry();}
             else if(Selection==28){Exit();return;}
         }else if(Tab==2) {
@@ -96,7 +96,7 @@ namespace Mowsie {
                 if(const auto row=CopyTarget();row&&ClipboardCopy(*row->Object)){
                     HeaderFlashSelection=209;
                     HeaderFlashUntil=Clock::now()+Flux<6>;
-                    Note("Copied "+row->Name);
+                    Note("Facet copied");
                 }
             }else if(Selection==208){
                 if(PortalCollection==0&&!PortalRecipientMode){
@@ -114,9 +114,9 @@ namespace Mowsie {
                     const int count=static_cast<int>(WormTailRows(PortalActiveWorm).size());
                     if(count){WormEventFocus=count-1;Selection=4000+WormEventFocus;}
                 }else{
-                    const auto items=PortalActivityIndices();
-                    if(!items.empty()){
-                        PortalActivityFocus=items.back();
+                    const int count=PortalActivityCount();
+                    if(count){
+                        PortalActivityFocus=count-1;
                         Selection=3000+PortalActivityFocus;ClampPortalActivity(CurrentTerminalHeight);
                     }
                 }
@@ -151,7 +151,7 @@ namespace Mowsie {
             else if(Selection>=100&&Selection<200){
                 // A stale selection must never activate a blocked recipient,
                 // PrivateScale invite or Wormhole Food object, even if the roster changed.
-                if(PortalRowDisabled(WormFocus))return;
+                if(SelectablePortalRow(WormFocus,1)!=WormFocus)return;
                 if(PortalRecipientMode){
                     const auto choices=InviteChoices();
                     const auto& choice=choices[static_cast<std::size_t>(WormFocus)];
@@ -168,12 +168,12 @@ namespace Mowsie {
             }
         }else if(Tab==3) {
             if(FieldCreating){
-                if(FieldCreateFocus==0)EndFieldCreation();
+                if(FieldCreateFocus==0)ResetFieldDraft(false);
                 else GenesisField(); // Enter validates; Up/Down moves through draft rows.
                 return;
             }
             if(OnNewField()){
-                BeginFieldCreation();FieldGo(2);return;
+                ResetFieldDraft(true);FieldGo(2);return;
             }
             if(FieldFocus>0 && FieldFocus<=static_cast<int>(KnownFields.size())){
                 const auto arc=KnownFields[static_cast<std::size_t>(FieldFocus-1)].Address;
@@ -278,7 +278,7 @@ namespace Mowsie {
             return;
         }
         if(Tab==3&&InPage&&FieldCreating){
-            if(key=="esc") {EndFieldCreation();return;}
+            if(key=="esc") {ResetFieldDraft(false);return;}
             if(FieldEditKey(key))return;
         }
         if(Tab==2&&InPage&&Selection>=4000&&
@@ -374,7 +374,7 @@ namespace Mowsie {
         }
         if(key=="tab"||key=="shift-tab"){
             if(Tab==3&&InPage){FieldTab(key=="shift-tab");return;}
-            if(FieldCreating)EndFieldCreation();
+            if(FieldCreating)ResetFieldDraft(false);
             MatrixLeave();InPage=false;
             NavigateHorizontal(key=="tab");return;
         }

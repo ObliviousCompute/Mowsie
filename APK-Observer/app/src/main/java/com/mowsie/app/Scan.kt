@@ -16,13 +16,8 @@ import android.view.Gravity
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -34,6 +29,7 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
     private fun android.app.Activity.Dp(n: Float) = n * resources.displayMetrics.density
     private fun android.app.Activity.Dp(n: Int) = (Dp(n.toFloat()) + 0.5f).toInt()
     companion object { const val PermissionCode = 771 }
+    var OnPasteTap: (() -> Unit)? = null
     var OnRecognized: ((ScanIdentity) -> Unit)? = null
     // A TextureView preserves the camera's actual aspect ratio. Unlike a
     // SurfaceView it can be clipped by this rounded, square viewport on API 24.
@@ -47,7 +43,8 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
         isClickable = true
         isFocusable = true
         contentDescription = "Scan a Mowsie, Field or Worm. Tap to paste a copied QR."
-        setOnClickListener { PasteQrImage() }
+        isSoundEffectsEnabled=false
+        setOnClickListener { OnPasteTap?.invoke() }
     }
     private var PreviewWidth = 0
     private var PreviewHeight = 0
@@ -58,13 +55,7 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
     private val Busy = AtomicBoolean(false)
     private val Worker = Executors.newSingleThreadExecutor()
     private var Delivered = false
-    private val Decoder = MultiFormatReader().apply {
-        setHints(mapOf(
-            DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-            DecodeHintType.TRY_HARDER to true,
-            DecodeHintType.CHARACTER_SET to "UTF-8"
-        ))
-    }
+    private val Decoder = QrDecoder()
     private val Status = PhosphorTextView(Host).apply {
         text = ""
         textSize = 15f
@@ -251,15 +242,7 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
             else -> { W = Width; H = Height; Luma = Data }
         }
         val Source = PlanarYUVLuminanceSource(Luma, W, H, 0, 0, W, H, false)
-        for (Variant in listOf(Source, Source.invert())) {
-            try {
-                val Result = Decoder.decodeWithState(
-                    BinaryBitmap(HybridBinarizer(Variant))).text
-                return Result
-            } catch (_: Exception) { /* Inverted QR codes are normal in Mowsie. */ }
-            finally { Decoder.reset() }
-        }
-        return null
+        return Decoder.decode(Source)
     }
 
     fun PasteQrImage() {
@@ -297,15 +280,8 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
                 val Pixels = IntArray(Bitmap.width * Bitmap.height)
                 Bitmap.getPixels(Pixels, 0, Bitmap.width, 0, 0, Bitmap.width, Bitmap.height)
                 val Source = RGBLuminanceSource(Bitmap.width, Bitmap.height, Pixels)
-                for (Variant in listOf(Source, Source.invert())) {
-                    try {
-                        val Reader = MultiFormatReader().apply {
-                            setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
-                        }
-                        val Result = Reader.decode(BinaryBitmap(HybridBinarizer(Variant))).text
-                        ScanProtocol.Recognize(Result)?.let { Deliver(it); return }
-                    } catch (_: Exception) { /* Try the opposite contrast. */ }
-                }
+                // Camera frames run on the worker. Clipboard decoding owns a separate reader.
+                QrDecoder().decode(Source)?.let(ScanProtocol::Recognize)?.let { Deliver(it); return }
                 Status.text = "Use a Mowsie, Field or Worm QR"
             } finally { Bitmap.recycle() }
         } catch (_: Exception) { Status.text = "No readable QR" }

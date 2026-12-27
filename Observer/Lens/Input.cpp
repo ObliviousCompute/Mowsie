@@ -97,7 +97,7 @@ namespace Mowsie {
                 }
             }else if(Tab==3){
                 if(it->Selection>=1000){
-                    if(FieldCreating)EndFieldCreation();
+                    if(FieldCreating)ResetFieldDraft(false);
                     const int id=it->Selection-1000;FocusField(id/10);
                     if(FieldFocus>0 && FieldFocus<=static_cast<int>(KnownFields.size())){
                         const auto count=static_cast<std::size_t>(id%10+1);
@@ -112,10 +112,10 @@ namespace Mowsie {
                     return;
                 }
                 if(it->Selection==603){
-                    FocusField(0);if(!FieldCreating)BeginFieldCreation();FieldGo(2);return;
+                    FocusField(0);if(!FieldCreating)ResetFieldDraft(true);FieldGo(2);return;
                 }
                 if(it->Selection>=100){
-                    if(FieldCreating)EndFieldCreation();
+                    if(FieldCreating)ResetFieldDraft(false);
                     FieldMatrixFocus=0;
                     FocusField(it->Selection-100);
                     // Outside the nine cells, select only the outer Field frame.
@@ -193,7 +193,7 @@ namespace Mowsie {
         if(TraceEditing){TraceEditing=false;}
         if(target==Tab&&!InPage&&!NameEditing){Key("enter");return;}
         if(ColorsEditing)Key("enter");
-        if(FieldCreating)EndFieldCreation();
+        if(FieldCreating)ResetFieldDraft(false);
         if(target==0&&Tab==0&&TraceOpen)FieldMatrixFocus=0;
         else MatrixLeave();
         FieldControl=0;

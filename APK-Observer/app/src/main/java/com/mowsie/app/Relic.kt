@@ -31,12 +31,14 @@ internal object Relic {
     external fun merit(id: ByteArray, mode: ByteArray): ByteArray
     external fun pauseProjection(): ByteArray
     external fun poll(): ByteArray
+    external fun purge(id: ByteArray, cusp: Int): ByteArray
     external fun sync(id: ByteArray): ByteArray
     external fun scale(id: ByteArray, to: ByteArray): ByteArray
     external fun send(id: ByteArray, to: ByteArray, amount: Long, text: ByteArray): ByteArray
 
     private fun tail(arc:String,sender:String,body:String,kind:String,units:Long?=null)=
-        TailRow(arc,sender,body,if(kind=="Facet")ScanProtocol.Recognize(body) else null,kind,units)
+        if(kind.startsWith("Quark:"))TailRow(arc,sender,body,ScanProtocol.Recognize(kind.substringAfter(':')),"Quark",units)
+        else TailRow(arc,sender,body,if(kind=="Facet")ScanProtocol.Recognize(body) else null,kind,units)
 
     // Session::Tails(true): resolved Arc if known, display name, body, kind.
     fun history(row:FacetRow)=tails(row.id).map{it.decodeToString()}.chunked(4).map{
@@ -45,8 +47,8 @@ internal object Relic {
     }
 
     fun snapshot(): PrismState {
-        val facets = rows().map { it.decodeToString() }.chunked(9).map {
-            FacetRow(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7].toLongOrNull(), it[8])
+        val facets = rows().map { it.decodeToString() }.chunked(10).map {
+            FacetRow(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7].toLongOrNull(), it[8], it[9])
         }
         // Session::Feed(true): Arc, sender hint, signed units, original body, kind.
         val tails = feed().map { it.decodeToString() }.chunked(5).map {
@@ -60,7 +62,12 @@ internal object Relic {
 internal data class HistoryBubble(val name:String,val item:TailRow)
 internal data class StockScribe(val arc:String,val name:String)
 internal data class PrismState(val rows:List<FacetRow>, val feed:List<TailRow>,
-                               val stock:List<StockScribe> = emptyList(),val shell:ShellState=ShellState())
+                               val stock:List<StockScribe> = emptyList(),val shell:ShellState=ShellState()) {
+    // Feed is newest first. A Scale is an invitation, not part of the conversation.
+    fun wormPreview(arc:String)=feed.firstOrNull {
+        it.arc==arc && it.kind!="Scale" && it.summary.isNotBlank()
+    }?.summary
+}
 internal data class TailRow(val arc:String, val sender:String, val text:String, val facet:ScanIdentity?,
                            val kind:String, val units:Long?) {
     val summary get()=facet?.Name?:text
@@ -77,7 +84,9 @@ internal data class TailRow(val arc:String, val sender:String, val text:String, 
 }
 internal data class FacetRow(val kind: String, val name: String, val arc: String,
                              val info: String, val share: String, val merit: String,
-                             val currency: String, val held: Long?, val mass: String) {
+                             val currency: String, val held: Long?, val mass: String, val continuum:String="") {
+    val needsScale get()=kind=="Worm" && info=="Locator"
+    val purging get()=kind=="Field" && continuum=="pending"
     val shortArc get() = shortKey(arc)
     val person get() = kind == "Mowsie" || kind == "Scribe"
     val blocked get() = merit == "Block"

@@ -7,13 +7,22 @@
 #include <cctype>
 
 namespace Relic {
-std::string SharedKindName(SharedKind kind){return kind==SharedKind::Field?"Field":"Mowsie";}
+FacetKind SharedType(SharedKind kind){
+    return kind==SharedKind::Worm?FacetKind::Worm:kind==SharedKind::Field?FacetKind::Field:FacetKind::Mowsie;
+}
+bool Compatible(SharedKind kind,FacetKind type){
+    return type==FacetKind::Unknown || type==SharedType(kind) || (kind==SharedKind::Mowsie && type==FacetKind::Scribe);
+}
+std::string SharedKindName(SharedKind kind){
+    return kind==SharedKind::Worm?"Worm":kind==SharedKind::Field?"Field":"Mowsie";
+}
 std::string EncodeShared(const SharedObject& item){
     return SharedKindName(item.Kind)+":"+item.Name+":"+Core::Hex(item.Address);
 }
 std::optional<SharedObject> FacetReference(const Core::Key& address,std::string_view name,SharedKind kind){
-    if(!Core::ValidPublicName(name)||name.find(':')!=name.npos||address==Core::Key{})return {};
-    Core::Bytes wire{static_cast<Core::Byte>(kind==SharedKind::Field?'2':'1'),':'};
+    if(!Core::ValidPublicName(name)||name.find_first_not_of(' ')==name.npos||name.find(':')!=name.npos||address==Core::Key{})return {};
+    if(kind<SharedKind::Mowsie || kind>SharedKind::Worm)return {};
+    Core::Bytes wire{static_cast<Core::Byte>('0'+static_cast<unsigned>(kind)),':'};
     wire.insert(wire.end(),name.begin(),name.end());wire.push_back(':');
     wire.insert(wire.end(),address.begin(),address.end());
     return SharedObject{kind,address,std::string(name),std::move(wire)};
@@ -21,17 +30,20 @@ std::optional<SharedObject> FacetReference(const Core::Key& address,std::string_
 std::optional<SharedObject> DecodeShared(std::string_view text){
     while(!text.empty()&&std::isspace(static_cast<unsigned char>(text.front())))text.remove_prefix(1);
     while(!text.empty()&&std::isspace(static_cast<unsigned char>(text.back())))text.remove_suffix(1);
-    const bool field=text.starts_with("Field:");
-    if(!field&&!text.starts_with("Mowsie:"))return {};
-    text.remove_prefix(field?6:7);
+    SharedKind kind;
+    if(text.starts_with("Field:"))kind=SharedKind::Field;
+    else if(text.starts_with("Worm:"))kind=SharedKind::Worm;
+    else if(text.starts_with("Mowsie:"))kind=SharedKind::Mowsie;
+    else return {};
+    text.remove_prefix(text.find(':')+1);
     const auto split=text.find(':');if(split==text.npos||text.size()!=split+65)return {};
     auto bytes=FromHex(text.substr(split+1));if(!bytes||bytes->size()!=32)return {};
-    return FacetReference(Prism::Prefix(*bytes),text.substr(0,split),field?SharedKind::Field:SharedKind::Mowsie);
+    return FacetReference(Prism::Prefix(*bytes),text.substr(0,split),kind);
 }
 std::optional<SharedObject> DecodeEvidenceReference(std::span<const Core::Byte> b){
-    if(b.size()<36||b.size()>51||(b[0]!='1'&&b[0]!='2')||b[1]!=':'||b[b.size()-33]!=':')return {};
+    if(b.size()<36||b.size()>51||(b[0]<'1'||b[0]>'3')||b[1]!=':'||b[b.size()-33]!=':')return {};
     return FacetReference(Prism::Prefix(b.last(32)),std::string_view(reinterpret_cast<const char*>(b.data()+2),b.size()-35),
-        b[0]=='2'?SharedKind::Field:SharedKind::Mowsie);
+        static_cast<SharedKind>(b[0]-'0'));
 }
 
 Attune::Attune(std::filesystem::path fields,std::size_t dust,std::size_t pending,
@@ -42,7 +54,7 @@ Attune::Attune(std::filesystem::path fields,std::size_t dust,std::size_t pending
 std::vector<Core::Key> Attune::Interests() const {
     std::vector<Core::Key> arcs;
     for (const auto& [arc,facet]:Geometry.Facets) {
-        if (facet.Flag==Mode::Blocked || (facet.Flag!=Mode::Retained && facet.Type.Particles.empty())) continue;
+        if (facet.Flag==Mode::Blocked || (facet.Flag!=Mode::Retained && facet.Type.Particles.empty() && facet.EtchedUntil<=Prism::Clock::now())) continue;
         if(Custody.OwnsKey(arc) || Geometry.Classification(arc)==FacetKind::Scribe)continue;
         if(Geometry.HasWorm(arc) && (!Portable() || Geometry.FindWorm(arc)))continue;
         arcs.push_back(arc);
@@ -151,15 +163,24 @@ void Attune::HandleConversation(const WormEvent& event,const Origin& from){
     }else if(event.Type==WormEvent::Kind::Updated)SaveGeometry();
 }
 bool Attune::Follow(const Relic::SharedObject& item){
-    if(Geometry.Blocked(item.Address)||!FacetReference(item.Address,item.Name,item.Kind))return false;
-    auto name=item.Name;
-    if(Geometry.Classification(item.Address)==FacetKind::Unknown){
-        Geometry.SetName(item.Address,name);
-        Geometry.Facets.at(item.Address).Kind=item.Kind==SharedKind::Field?FacetKind::Field:FacetKind::Mowsie;
-    }else if(auto old=Geometry.NameFor(item.Address);old&&!old->empty())name=*old;
-    if(!SetFacetInterest(item.Address,Relic::Mode::Retained,name))return false;
-    if(Udp&&Geometry.Resolved(item.Address)&&!Custody.OwnsKey(item.Address))
-        Udp->Request(std::span<const Core::Key>(&item.Address,1));
+    const auto& arc=item.Address;
+    if(Geometry.Blocked(arc) || Custody.OwnsKey(arc) || !FacetReference(arc,item.Name,item.Kind) ||
+       !Compatible(item.Kind,Geometry.Classification(arc)))return false;
+    auto* facet=Geometry.Ensure(arc,Prism::Clock::now());
+    if(!facet)return false;
+    const auto prior=facet->Kind;
+    const auto previous=facet->EtchedUntil;
+    const auto oldName=facet->Text;
+    if(prior==FacetKind::Unknown)facet->Kind=SharedType(item.Kind);
+    if(facet->Flag==Mode::Transient && !Geometry.HasWorm(arc) && !Geometry.HasField(arc) && facet->Kind!=FacetKind::Scribe){
+        facet->Line=facet->EtchedUntil=Prism::Clock::now()+Prism::FacetLifetime;
+    }
+    Geometry.SetName(arc,oldName.empty()?item.Name:oldName);
+    if(!SaveGeometry()){
+        facet->Text=oldName;facet->Kind=prior;facet->EtchedUntil=previous;
+        return false;
+    }
+    if(Udp)Udp->Request(std::span<const Core::Key>(&arc,1));
     return true;
 }
 
@@ -256,7 +277,14 @@ void Attune::Service(Time now,const ViewEvents& view){
         try{ServiceInterests(now);}catch(const std::exception& e){if(view.Note)view.Note(e.what());}
     }
     if(Udp && Hex::Due(NextHeartbeat,now,Prism::Reachability)){
-        try{Udp->Announce();}catch(const std::exception& ex){if(view.Note)view.Note(ex.what());}
+        try{
+            Udp->Announce();
+            for(const auto& [arc,f]:Geometry.Facets){
+                if(f.Flag==Mode::Blocked || Geometry.HasWorm(arc))continue;
+                if((f.Kind==FacetKind::Worm && f.Flag==Mode::Retained) || now<f.EtchedUntil)
+                    Udp->Request(std::span<const Core::Key>(&arc,1));
+            }
+        }catch(const std::exception& ex){if(view.Note)view.Note(ex.what());}
     }
     if(Udp){
         std::erase_if(WormHeartbeats,[&](const auto& entry){return !Geometry.HasWorm(entry.first) || Geometry.Blocked(entry.first);});

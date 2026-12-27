@@ -26,7 +26,7 @@ TailData PrimeCommitment(const Signature& fundingSignature) {
 std::span<const Byte> FacetPayload(const TailData& data){
     if(data[0]!=FacetMarker)return {};
     const auto sep=std::find(data.begin()+3,data.begin()+20,':');
-    if((data[1]!='1'&&data[1]!='2')||data[2]!=':'||sep==data.begin()+20||
+    if((data[1]<'1'||data[1]>'3')||data[2]!=':'||sep==data.begin()+20||
        !ValidPublicName(std::string_view(reinterpret_cast<const char*>(data.data()+3),sep-data.begin()-3))||
        std::all_of(sep+1,sep+33,[](Byte b){return !b;})||
        std::any_of(sep+33,data.end(),[](Byte b){return b!=0;}))

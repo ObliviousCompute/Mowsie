@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Mowsie Relic</string>
-    <string name="stash_name">New Stash</string>
-    <string name="scan_placeholder">Camera coming soon</string>
-    <string name="send">Send</string>
-
 </resources>

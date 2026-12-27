@@ -13,13 +13,15 @@
 #include <string>
 
 namespace Relic {
-enum class SharedKind { Mowsie=1, Field=2 };
+enum class SharedKind { Mowsie=1, Field=2, Worm=3 };
 struct SharedObject {
     SharedKind Kind=SharedKind::Mowsie;
     Core::Key Address{};
     std::string Name;
     std::vector<Core::Byte> Wire;
 };
+FacetKind SharedType(SharedKind kind);
+bool Compatible(SharedKind kind,FacetKind type);
 std::string SharedKindName(SharedKind kind);
 std::string EncodeShared(const SharedObject& item);
 std::optional<SharedObject> DecodeShared(std::string_view text);

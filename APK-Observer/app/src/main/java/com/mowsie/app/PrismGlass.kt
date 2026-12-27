@@ -142,7 +142,14 @@ internal fun FrameLayout.partDoors() {
 }
 
 /** The single finder mark is a control, not a tiny scannable code. */
-internal class FacetButton(context: Context, private val ink: Int, private val filled: Boolean) : View(context) {
+internal class FacetButton(context: Context, private val ink: Int, private val filled: Boolean,
+                           private val actionMark:Boolean=false) : View(context) {
+    var send=false
+        set(value){field=value;invalidate()}
+    var refresh=false
+        set(value){field=value;invalidate()}
+    var minus=false
+        set(value){field=value;invalidate()}
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(canvas: Canvas) {
         val s = context.dp(26)/10f
@@ -153,10 +160,31 @@ internal class FacetButton(context: Context, private val ink: Int, private val f
         p.style=Paint.Style.STROKE
         p.strokeWidth=.83f
         canvas.drawRoundRect(.5f,.5f,9.5f,9.5f,2.3f,2.3f,p)
-        p.style=if(filled)Paint.Style.FILL else Paint.Style.STROKE
-        p.strokeWidth=.64f
-        val a=if(filled)2.64f else 2.94f
-        canvas.drawRoundRect(a,a,10-a,10-a,.83f,.83f,p)
+        if(refresh){
+            p.strokeCap=Paint.Cap.ROUND
+            p.strokeJoin=Paint.Join.ROUND
+            p.strokeWidth=1f
+            canvas.drawArc(2.55f,2.55f,7.45f,7.45f,26f,282f,false,p)
+            canvas.drawPath(Path().apply {
+                moveTo(6.85f,1.92f);lineTo(6.85f,3.78f);lineTo(4.98f,3.78f)
+            },p)
+        }else if(send){
+            p.style=Paint.Style.FILL
+            p.pathEffect=CornerPathEffect(.32f)
+            canvas.drawPath(Path().apply {
+                moveTo(2.22f,2.26f);lineTo(8.2f,5f);lineTo(2.22f,7.74f);lineTo(3.26f,5f);close()
+            },p)
+            p.pathEffect=null
+        }else if(actionMark){
+            p.style=Paint.Style.FILL
+            canvas.drawRoundRect(2.15f,4.12f,7.85f,5.88f,.46f,.46f,p)
+            if(!minus)canvas.drawRoundRect(4.12f,2.15f,5.88f,7.85f,.46f,.46f,p)
+        }else{
+            p.style=if(filled)Paint.Style.FILL else Paint.Style.STROKE
+            p.strokeWidth=.64f
+            val a=if(filled)2.64f else 2.94f
+            canvas.drawRoundRect(a,a,10-a,10-a,.83f,.83f,p)
+        }
         canvas.restore()
     }
 }

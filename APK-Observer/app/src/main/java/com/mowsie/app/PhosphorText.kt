@@ -7,8 +7,6 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.util.AttributeSet
-import androidx.appcompat.widget.AppCompatButton
-import androidx.appcompat.widget.AppCompatEditText
 import androidx.appcompat.widget.AppCompatTextView
 
 /**
@@ -46,54 +44,6 @@ open class PhosphorTextView @JvmOverloads constructor(
     Context: Context, Attributes: AttributeSet? = null,
     Style: Int = android.R.attr.textViewStyle
 ) : AppCompatTextView(Context, Attributes, Style) {
-    override fun onDraw(Canvas: Canvas) {
-        PhosphorInk.Apply(paint, currentTextColor, resources.displayMetrics.density)
-        super.onDraw(Canvas)
-    }
-}
-
-/**
- * A single centered status word with a neutral check painted just to its right.
- * Centering the word itself keeps Success, Copied and Pasted aligned directly
- * beneath their corresponding action without a check shifting the word.
- */
-class PhosphorStatusTextView @JvmOverloads constructor(
-    Context: Context, Attributes: AttributeSet? = null,
-    Style: Int = android.R.attr.textViewStyle
-) : PhosphorTextView(Context, Attributes, Style) {
-    var ShowStatusCheck: Boolean = false
-        set(Value) { field = Value; invalidate() }
-
-    override fun onDraw(Canvas: Canvas) {
-        super.onDraw(Canvas)
-        val Word = text.toString()
-        if (!ShowStatusCheck || Word !in setOf("Success", "Copied", "Pasted", "Sent")) return
-        val Brush = paint
-        val Spacing = resources.displayMetrics.density * 7f
-        // The text itself is centered by TextView's Gravity.CENTER. Add the
-        // check beyond the measured word without changing the layout.
-        val X = width / 2f + Brush.measureText(Word) / 2f + Spacing
-        val Baseline = height / 2f - (Brush.fontMetrics.ascent + Brush.fontMetrics.descent) / 2f
-        Canvas.drawText("✓", X, Baseline, Brush)
-    }
-}
-
-open class PhosphorEditText @JvmOverloads constructor(
-    Context: Context, Attributes: AttributeSet? = null,
-    Style: Int = android.R.attr.editTextStyle
-) : AppCompatEditText(Context, Attributes, Style) {
-    override fun onDraw(Canvas: Canvas) {
-        val Ink = if (text.isNullOrEmpty() && !hint.isNullOrEmpty()) currentHintTextColor
-            else currentTextColor
-        PhosphorInk.Apply(paint, Ink, resources.displayMetrics.density)
-        super.onDraw(Canvas)
-    }
-}
-
-class PhosphorButton @JvmOverloads constructor(
-    Context: Context, Attributes: AttributeSet? = null,
-    Style: Int = android.R.attr.buttonStyle
-) : AppCompatButton(Context, Attributes, Style) {
     override fun onDraw(Canvas: Canvas) {
         PhosphorInk.Apply(paint, currentTextColor, resources.displayMetrics.density)
         super.onDraw(Canvas)
