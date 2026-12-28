@@ -2,7 +2,7 @@
 
 [**Mowsie**](../README.md) is a working example of [**Oblivious Compute**](https://github.com/ObliviousCompute/ObliviousCompute). Each device runs its own copy of the C++ Relic and decides locally which transfers to accept.
 
-[**ObserverAPK**](./ObserverAPK/) · [**ObserverC++**](./ObserverC++/) · [**Relic**](./Relic/) · [**Artifacts**](../Artifacts/)
+[**ObserverAPK**](./ObserverAPK/)`∙`[**ObserverC++**](./ObserverC++/)`∙`[**Relic**](./Relic/)`∙`[**Artifacts**](../Artifacts/)
 
 ## 🍞 Toasters & Potatoes 🥔
 
@@ -12,7 +12,7 @@ We build for older Android phones and modest Linux machines. Our test setup pair
 
 ## Linux
 
-The [Linux download](../Mowsie.flatpak) is an x86-64 terminal app. It uses GNOME Platform 50 and stores its own profile separately from the native build. From the folder containing the downloaded file:
+The [Linux download](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.flatpak) is an x86-64 terminal app. It uses GNOME Platform 50 and stores its own profile separately from the native build. From the folder containing the downloaded file:
 
 ```sh
 flatpak install --user ./Mowsie.flatpak
@@ -35,7 +35,7 @@ On first launch, the public [Invoke](./Relic/Invoke) supplies **MrScuttleButtons
 
 ## Android
 
-The [Android download](../Mowsie.apk) is ARM64 test build 8. Follow the [build instructions](./ObserverAPK/README.md#build-the-test-app) to prepare the native dependencies before opening Android Studio. The networked app is **Mowsie Relic** (`com.mowsie.app.relic`). The older simulation is a separate app.
+The [Android download](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.apk) is ARM64 test build 8. Follow the [build instructions](./ObserverAPK/README.md#build-the-test-app) to prepare the native dependencies before opening Android Studio. The networked app is **Mowsie Relic** (`com.mowsie.app.relic`). The older simulation is a separate app.
 
 Use a test identity. The preview uses a test signing key. Uninstalling erases local data. The twelve recovery words restore your identity, not your history.
 
@@ -67,4 +67,6 @@ Use current builds on both devices and all relaying Scribes. Older Relics reject
 
 Ω [**`Beyond`**](https://github.com/ObliviousCompute/ObliviousCompute) Ω
 
-[Apache 2.0](../LICENSE) · [Third-party notices](./Relic/Inlay/Hex/THIRD_PARTY.md) · [Unicode license](./ObserverC++/Lens/Charms/UNICODE-LICENSE.txt)
+---
+
+[**`Apache 2.0`**](../LICENSE)`∙`[**`Notice`**](../NOTICE.md)

@@ -1,4 +1,4 @@
-# Mowsie Relic · Android ARM64 test app
+# Mowsie Relic ∙ Android ARM64 test app
 
 [**Mowsie**](../../README.md) runs on [**Oblivious Compute**](https://github.com/ObliviousCompute/ObliviousCompute).
 The Android Observer uses the C++ Relic through JNI. It installs as **Mowsie Relic** (`com.mowsie.app.relic`),
@@ -180,7 +180,7 @@ MOWSIE_ANDROID_BUILD overrides it. Use a separate build directory per checkout.
   The live Observer uses the native Relic for identity and recovery. The simulation's
   separate BIP39 and Bouncy Castle libraries are not part of this package.
 
-## Historical Android demo · MowsieDEMO.apk
+## Historical Android demo ∙ MowsieDEMO.apk
 
 The remaining notes describe only the preserved binary and earlier Kotlin
 prototype, not the current launcher or build instructions.
@@ -189,7 +189,7 @@ This Kotlin project is separate from [Mowsie’s C++ Observer](../ObserverC++/).
 Its APK has the historical Android version name `1.0`. It does **not** speak
 the C++ network protocol. Do not import a real identity or reuse recovery words.
 
-[Existing demo APK](MowsieDEMO.apk) · [Archived demo components](legacy-v88/)
+[Existing demo APK](MowsieDEMO.apk)`∙`[Archived demo components](legacy-v88/)
 
 APK Observer is a native Android prototype of an identity and Field-based value interface. Its custom interface uses a crystal, Ω shutter, floating orbs, and a scrollable Cache activity chamber.
 
@@ -233,4 +233,4 @@ The current identity format and derivation path are provisional, not a productio
 
 ---
 
-[Apache 2.0](../../LICENSE) · [Third-party notices](../Relic/Inlay/Hex/THIRD_PARTY.md) · [Unicode license](../ObserverC++/Lens/Charms/UNICODE-LICENSE.txt)
+[**`Apache 2.0`**](../../LICENSE)`∙`[**`Notice`**](../../NOTICE.md)

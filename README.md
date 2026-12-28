@@ -10,8 +10,8 @@
 
 ## 🤖 Mobile 🤖
 
-> **Download** [**`Mowsie.apk`**](https://mowsie.com/Mowsie-0.4.5-Senders-arm64-debug.apk?v=8)<br>
-> ARM64 · 3.91 MiB
+> **Download** [**`Mowsie.apk`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.apk)<br>
+> ARM64 ∙ 3.91 MiB
 
 <details>
 <summary>Try it with a friend on Android</summary>
@@ -27,8 +27,8 @@
 
 ## 🐧 Desktop 🐧
 
-> **Download** [**`Mowsie.flatpak`**](https://github.com/ObliviousCompute/Mowsie/raw/refs/heads/main/Mowsie.flatpak)<br>
-> x86‑64 · 3.00 MiB
+> **Download** [**`Mowsie.flatpak`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.flatpak)<br>
+> x86‑64 ∙ 3.00 MiB
 
 On Linux, open the Flatpak with your software installer. Mowsie runs in a terminal.
 
@@ -42,4 +42,4 @@ For source code and build instructions, see [**`Development`**](./Development/).
 
 ---
 
-[Mowsie.com](https://mowsie.com/) · [Apache 2.0](./LICENSE) · [Third-party notices](./Development/Relic/Inlay/Hex/THIRD_PARTY.md) · [Unicode license](./Development/ObserverC++/Lens/Charms/UNICODE-LICENSE.txt)
+[**`Apache 2.0`**](./LICENSE)`∙`[**`Notice`**](./NOTICE.md)
