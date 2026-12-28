@@ -1,0 +1,75 @@
+# Android / Gradle generated output
+.gradle/
+**/build/
+local.properties
+.externalNativeBuild/
+.cxx/
+captures/
+
+# Android Studio local state
+.idea/
+*.iml
+
+# Signing keys and local secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.env
+.env
+.env.*
+
+# OS and editor detritus
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+
+# Built packages and local archives
+*.apk
+!/ObserverAPK/MowsieDEMO.apk
+*.aab
+*.apks
+*.zip
+.kotlin/
+
+# Out-of-tree CMake builds and local executables
+/build-*/
+/cmake-build-*/
+/.cache/
+/CMakeUserPresets.json
+/CMakeFiles/
+/CMakeCache.txt
+/compile_commands.json
+/Mowsie
+/MowsieClipboard
+/DemoSeed
+
+# Local notes, seed overrides and runtime data (never ignore Observer source)
+/HANDOFF.md
+/Invoke.local
+*.inv
+*.stasis
+*.inv.*.new
+*.inv.tmp.*
+*.stasis.tmp.*
+Tails.bin
+/ObserverC++/Prism
+!/ObserverC++/Prism/
+/ObserverC++/Invoke
+/ObserverC++/Fields/
+Dex.conf
+.observer.*
+*.singularity
+*.log
+*.core
+
+# Private portable Observer profiles, journals and transient vault writes
+*.invoke
+*.glyph
+*.invoke.*
+*.glyph.*
+.*.invoke.session/
