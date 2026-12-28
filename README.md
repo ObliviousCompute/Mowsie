@@ -18,8 +18,8 @@
 
 1. **Meet.** Tap the square at the top left to show your QR code. On the other phone, tap **+**, scan the code and choose **Etch into Prism**. Now swap roles.
 2. **Make a currency.** Open **Quarks → Genesis**. Name your Field and your currency, then create up to **4 billion** units.
-3. **Exchange Salt.** Open your Field and choose your friend. Try sending half your balance, tap the arrow to send immediately. Invite your friend to pass half on to someone new.
-4. **Start a private chat.** Open **Worms → Spawn** and name your channel. Tap **+** beside it and choose your friend. That sends a **Scale** immediately, and gives them access to the conversation and the head of the worm.
+3. **Exchange Salt.** Open your Field and choose your friend. Try sending half your balance. Tap the arrow to send immediately. Encourage your friend to pass half along.
+4. **Start a private chat.** Open **Worms → Spawn** and name your channel. Tap **+** beside it and choose your friend. This immediately sends a **Scale**, granting access to the rolling **Worm Head**.
 
 </details>
 
