@@ -12,10 +12,13 @@ We build for older Android phones and modest Linux machines. Our test setup pair
 
 ## Linux
 
-The [Linux download](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.flatpak) is an x86-64 terminal app. It uses GNOME Platform 50 and stores its own profile separately from the native build. From the folder containing the downloaded file:
+Both x86-64 downloads run in a terminal. The [Flatpak](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.flatpak), [AppImage](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage) and native build each keep a separate profile.
+
+- **AppImage** requires glibc 2.38 or newer. It can extract itself if FUSE is unavailable. GTK 4 is optional for clipboard support.
+- **Flatpak** uses GNOME Platform 50. With [Flatpak installed](https://flatpak.org/setup/), run these commands from the download folder:
 
 ```sh
-flatpak install --user ./Mowsie.flatpak
+flatpak install --user --bundle ./Mowsie.flatpak
 flatpak run com.mowsie.Mowsie
 ```
 

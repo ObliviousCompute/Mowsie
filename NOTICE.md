@@ -15,6 +15,7 @@ are informational and do not modify the Apache License.
 - **Android.** The [Android app](./Development/ObserverAPK/app/build.gradle.kts) uses AndroidX, Material Components for Android, Kotlin, Kotlin coroutines and ZXing Core under the [Apache License, Version 2.0](./LICENSE). The [Gradle Wrapper](./Development/ObserverAPK/gradle/wrapper/) is distributed under the same license.
 - **OpenSSL.** Mowsie uses libcrypto from the [OpenSSL Project](https://www.openssl.org/), licensed under the [Apache License, Version 2.0](./LICENSE). See the [OpenSSL authors](https://github.com/openssl/openssl/blob/openssl-3.5.10/AUTHORS.md).
 - **Linux.** The Flatpak uses GNU libstdc++ under the [GNU General Public License, version 3](https://www.gnu.org/licenses/gpl-3.0.html) with the [GCC Runtime Library Exception, version 3.1](https://www.gnu.org/licenses/gcc-exception-3.1.html). The package includes the license and exception texts in `/app/share/licenses/com.mowsie.Mowsie/`.
+- **AppImage.** The Linux AppImage uses [uruntime 0.8.5](https://github.com/VHSgunzo/uruntime/tree/v0.8.5) (MIT), zlib, Brotli and Zstandard. It also uses GNU libstdc++ under the GCC Runtime Library Exception described above. The license texts are included in `usr/share/licenses/com.mowsie.Mowsie/` inside the image.
 
 ## libsodium
 

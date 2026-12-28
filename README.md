@@ -14,7 +14,7 @@
 > ARM64 ∙ 3.91 MiB
 
 <details>
-<summary>Try it with a friend on Android</summary>
+<summary>Try it with a friend</summary>
 
 1. **Meet.** Tap the square at the top left to show your QR code. On the other phone, tap **+**, scan the code and choose **Etch into Prism**. Now swap roles.
 2. **Make a currency.** Open **Quarks → Genesis**. Name your Field, name your currency and create **100** units.
@@ -30,9 +30,24 @@
 > **Download** [**`Mowsie.flatpak`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.flatpak)<br>
 > x86‑64 ∙ 3.00 MiB
 
-On Linux, open the Flatpak with your software installer. Mowsie runs in a terminal.
+> **Download** [**`Mowsie.AppImage`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage)<br>
+> x86‑64 ∙ 5.06 MiB
 
-*Both versions are working alpha builds.*
+<details>
+<summary>Install Flatpak from the terminal</summary>
+
+With [Flatpak installed](https://flatpak.org/setup/), open a terminal in the folder where you saved **`Mowsie.flatpak`**.
+
+```sh
+flatpak install --user --bundle ./Mowsie.flatpak
+flatpak run com.mowsie.Mowsie
+```
+
+The first command installs Mowsie for your account. If prompted, accept the GNOME runtime from Flathub. To start Mowsie again, run only the second command.
+
+</details>
+
+*All downloads are alpha builds.*
 
 ---
 
