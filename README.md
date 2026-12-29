@@ -23,7 +23,7 @@
 
 </details>
 
-![Finneyus’s public QR code and recent Tails side by side on Android](./Artifacts/Mobile.png)
+<a href="./Artifacts/Mobile.png"><img src="./Artifacts/Mobile.png" width="576" alt="Finneyus’s public QR code and recent Tails side by side on Android"></a>
 
 ---
 
