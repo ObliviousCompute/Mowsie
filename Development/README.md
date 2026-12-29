@@ -14,15 +14,15 @@ The **Observer** provides a window into the Relic. [**Mowsie**](../README.md) cu
 
 ![The Relic: a faceted Prism inside the Shell, with the Oblivious Core at its center.](./Artifacts/Relic.jpg)
 
-> *Alice sends Charlie 6 Sprinkles for a maple bar. What happens on Charlie’s device?*
+> *Alice sends Charlie 6 Sprinkles for a maple bar. What happens next?*
 
-- **[Shell](./Relic/Shell/)** receives the signed transfer, called a **Quark**, either directly or through a relay.
-- **[Prism](./Relic/Shell/Prism/)** holds Charlie’s local view of **Bob’s Donuts**, the Field where Sprinkles are the currency.
-- **[Core](./Relic/Core/)** checks the Quark against the Field’s rules and current state.
-- **[Shell](./Relic/Shell/)** forwards the admissible Quark to Charlie’s Scribes.
-- **[Scribes](./Relic/Shell/Refract/)** repeat the same process. Each projects the Quark to its local Origins etched into the Field’s Facet.
+- **Shell** receives the signed transfer, called a **Quark**, either directly or through a relay.
+- **Prism** holds Charlie’s local view of **Bob’s Donuts**, the Field where Sprinkles are the currency.
+- **Core** checks the Quark against the Field’s rules and current state.
+- **Shell** forwards the admissible Quark to Charlie’s Scribes.
+- **Scribes** repeat the same process. Each projects the Quark to its local Origins etched into the Field’s Facet.
 
-*Each Prism that finds the transfer admissible updates its [**Singularity**](./Relic/Core/Void/Singularity/).*
+*Each Prism that finds the transfer admissible updates its Singularity.*
 
 <details>
 <summary>How does a payment differ from a private message?</summary>
