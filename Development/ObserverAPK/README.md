@@ -11,17 +11,20 @@ authorized debug host. Never use production Crumbs in this build.
 
 - The black opening animation is a visual transition, not an app lock.
   The inset header stays above the workspace. Tap the active list tab to
-  hide the whole workspace and reveal the crystal. Tap any tab to reopen.
+  hide the list and reveal the Prism behind the glass. Tap any tab to reopen.
 - The header name and short address are display-only. Tap the left finder
   mark for **Prism**, then tap the name inside the projection to edit it.
-  Drag your own QR to tint the Prism. Other public Facets show their type
+  Drag any QR to change the app color for the current profile. Facets show their type
   above the code and their name and public address below. Tap a rendered QR
   to copy its PNG and readable public reference (**Facet copied**). Tap the short address (8…8) on
   the projection to copy the full Arc instead (**Arc copied**). Outside QR projections
   the address is display-only: tapping it invokes the surrounding card,
   including recipient selection. Compare full Arcs
   when identity matters; the short label is only a hint.
-  Crumbs and Recover stack vertically on your Prism. Android Back closes
+  Tap **Flux** beneath your own QR to preview simulated activity without sending traffic.
+  Choose **Off** for a still image, **Low** for light effects only, or **Normal**
+  or **High** for animated glass. Tap **Flux** again to return to your QR.
+  **Crumbs** and **Recover** sit below **Flux**. Android Back closes
   the projection and returns to the previous view. The header Prism mark
   also toggles your own projection.
   Bright modules sit over dark glass; readers need inverted-code support.

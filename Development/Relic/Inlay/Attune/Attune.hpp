@@ -54,6 +54,7 @@ struct Attune {
     std::string PhotonRows;
     // Both observers preserve the other's presentation settings.
     std::string GlassAccent; // empty for pre-Glass profiles, otherwise #RRGGBB
+    unsigned GlassFlux=2; // Off, Low, Normal (default), High. Local display only.
     static bool ValidAccent(std::string_view value);
     void ConjurePortable(std::string_view seed);
     struct StockScribe { std::string Name; std::set<Origin> Routes; bool Reserved=true; };

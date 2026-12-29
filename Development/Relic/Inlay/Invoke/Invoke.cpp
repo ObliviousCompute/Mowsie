@@ -53,7 +53,11 @@ bool Attune::Recite() const {
         if(!ComputeRows.empty() && ComputeRows.back()!='\n')out<<'\n';
     }
     out<<"[Photons]\n"<<PhotonRows;
-    if(!GlassAccent.empty())out<<"[Glass]\nAccent:"<<GlassAccent<<'\n';
+    if(!GlassAccent.empty() || GlassFlux!=2){
+        out<<"[Glass]\n";
+        if(!GlassAccent.empty())out<<"Accent:"<<GlassAccent<<'\n';
+        if(GlassFlux!=2)out<<"Flux:"<<GlassFlux<<'\n';
+    }
     out<<"[Scribes]\n";
     for(const auto& [arc,f]:Geometry.Facets){
         if(Custody.OwnsKey(arc)||Geometry.Classification(arc)==FacetKind::Field)continue;
@@ -193,6 +197,8 @@ void Attune::ParseProfile(std::string_view profile){
         if(section=="[Glass]"){
             if(line.starts_with("Accent:") && ValidAccent(std::string_view(line).substr(7)))
                 GlassAccent=line.substr(7);
+            else if(line.size()==6 && line.starts_with("Flux:") && line[5]>='0' && line[5]<='3')
+                GlassFlux=static_cast<unsigned>(line[5]-'0');
             continue;
         }
         if(section=="[Scribes]"&&(line.starts_with("Scribe:")||line.starts_with("Bootstrap:"))){

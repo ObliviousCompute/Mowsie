@@ -8,6 +8,9 @@ internal object Relic {
     init { System.loadLibrary("mowsie") }
     external fun canonical(input: ByteArray): ByteArray
     external fun open(dir: ByteArray, name: ByteArray, stock: ByteArray, legacyAccent: ByteArray): ByteArray
+    external fun flux(): Int
+    external fun saveFlux(level: Int): ByteArray
+    external fun lights(): Int
     external fun accent(): ByteArray
     external fun saveAccent(color: ByteArray): ByteArray
     external fun offers(): Array<ByteArray>

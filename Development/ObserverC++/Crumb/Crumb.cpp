@@ -23,18 +23,20 @@ TitleGeometry TitleFrame(Canvas& c){
     const int extra=std::max(0,c.Height-MinimumHeight);
     const int buttonTop=c.Height-7-extra/8;
     const int gemRows=std::clamp(std::min({buttonTop-2-extra/10,
-        static_cast<int>(std::floor(static_cast<double>(std::max(28,c.Width-8))/.95)),120}),14,120)-1;
-    const int gemColumns=std::max(28,static_cast<int>(std::ceil(gemRows*.95)));
+        std::max(14,(c.Width-4)/2),120}),14,120)-1;
+    const int gemColumns=std::min(c.Width-4,gemRows*2);
     const int gemTop=buttonTop-gemRows;
     return {buttonTop,gemRows,gemColumns,gemTop};
 }
 void TitleGem(Canvas& c,Clock::time_point now,std::string_view key,Shard::Mesh& mesh,std::string& meshKey,
               int rows,int columns,int top){
-    if(meshKey!=key){mesh=Shard::Generate(key);meshKey=key;}
+    // An interrupted first launch can leave a vault without a public Arc.
+    // Draw the default Prism until the identity is available.
+    if(mesh.vertices.empty()||meshKey!=key){mesh=Shard::Generate(key);meshKey=key;}
     const double seconds=std::chrono::duration<double>(now.time_since_epoch()).count();
     for(const auto& cell:Shard::Render(mesh,columns,rows,seconds,
            ThemeRgb(c.ThemeConfig.Colors,Palette::Primary),
-           ThemeRgb(c.ThemeConfig.Colors,Palette::Secondary),false))
+           ThemeRgb(c.ThemeConfig.Colors,Palette::Secondary)))
         c.PutRgb(top+cell.y,(c.Width-columns)/2+1+cell.x,cell.glyph,cell.color);
 }
 enum class Phase {Browse,Unlock,NewSecret,ConfirmNew,OldSecret,ResetNew,ResetConfirm,

@@ -1022,7 +1022,7 @@ Core::Packet Prism::FieldEvidence(const Core::Hash& field) const {
     const auto& position=Core.Fields().at(field);
     return Core::Packet::SingularityPacket(position.Current,position.Fingerprint);
 }
-Core::Hash Prism::PrimeField(Core::Field field){const auto arc=Core.PrimeField(std::move(field));Touch(arc);return arc;}
+Core::Hash Prism::PrimeField(Core::Field field){const auto arc=Core.PrimeField(std::move(field));++fieldRevision;Touch(arc);return arc;}
 PersonalCell Prism::ReadPersonal(const Core::Void::Position& field,Core::Key owner){
     const auto& state=field.Current;PersonalCell view;view.Fingerprint=field.Fingerprint;
     if(auto it=state.Strings.find(owner);it!=state.Strings.end())view.Cell=it->second;
@@ -1044,6 +1044,7 @@ Core::Outcome Prism::Activate(Core::Hash field){
         const auto q=Custody.Excite(field,key,Personal(field,key));if(!q)break;
         auto packet=Core::Packet::QuarkPacket(*q);auto admitted=Core.Observe(packet,false);
         if(admitted.Result!=Core::Notice::Advanced)break;
+        ++fieldRevision;
         result.Result=Core::Notice::Advanced;result.Outbox.push_back(std::move(packet));result.Fingerprint=admitted.Fingerprint;
     }
     for(const auto& key:Custody.IdentityKeys())(void)Personal(field,key);
@@ -1130,7 +1131,7 @@ Core::Outcome Prism::Apply(Core::Phase evidence,bool projected){
         std::ranges::move(active.Outbox,std::back_inserter(outcome.Outbox));
     }else for(const auto& key:ours)(void)Personal(field,key);
     const auto& current=fields.at(field);
-    if(previous!=current.Fingerprint)Touch(field);
+    if(previous!=current.Fingerprint){++fieldRevision;Touch(field);}
     if(outcome.Recordable() && TailCapacity && !Blocked(field))try {
         std::ranges::sort(receipts);
         if(Fill(current.Current,ours,History,TailCapacity,receipts))Persist(false);

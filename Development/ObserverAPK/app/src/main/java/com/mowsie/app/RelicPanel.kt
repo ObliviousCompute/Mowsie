@@ -55,7 +55,7 @@ class RelicPanel : AppCompatActivity() {
         val warning = 0xffffac97.toInt()
     }
     private enum class Tab { Tails, Mowsies, Quarks, Worms }
-    private enum class Screen { List, Clear, Object, QR, Rename, Scan, Review, Shared, Genesis, Spawn,
+    private enum class Screen { List, Clear, Object, QR, Flux, Rename, Scan, Review, Shared, Genesis, Spawn,
         Recipient, Amount, Scale, Purge }
     private class Location(val view:Screen,val id:String="",val ref:ScanIdentity?=null){
         var offset=0
@@ -78,6 +78,12 @@ class RelicPanel : AppCompatActivity() {
     private val legacy by lazy { getSharedPreferences("glass",MODE_PRIVATE) }
     private val template by lazy { assets.open("Invoke").use{it.readBytes()} }
     private var themeInk = 0xff90ead7.toInt()
+    private var prismHue=PrismHue()
+    private val ripple by lazy { android.graphics.BitmapFactory.decodeResource(resources,R.drawable.inlay) }
+    private var previewHeader:(Int)->Unit={}
+    private var flux=Flux.Normal
+    private var queuedFlux=Flux.Normal
+    private var fluxSerial=0
     private lateinit var root: FrameLayout
     private lateinit var glass: PrismGlass
     private lateinit var header: LinearLayout
@@ -105,19 +111,23 @@ class RelicPanel : AppCompatActivity() {
         root.addView(frame,-1,-1)
         header=column().apply {visibility=View.GONE}
         workspace=column().apply {
-            background=sheet(false)
+            background=sheet(false,false)
             clipToOutline=true
             setPadding(dp(1),dp(1),dp(1),dp(1))
             addOnLayoutChangeListener { _,_,top,_,_,_,_,_,_->glass.belowHeader(top) }
         }
         stage=column()
-        dock=column()
+        dock=column().apply {
+            addOnLayoutChangeListener { _,_,top,_,bottom,_,_,_,_->glass.aboveControls(bottom-top) }
+        }
         content=column().apply {setPadding(gutter,dp(1),gutter,dp(12))}
         scroll=ScrollView(this).apply {
             addView(content,-1,-2)
             isVerticalScrollBarEnabled=false
             isVerticalFadingEdgeEnabled=true
             setFadingEdgeLength(dp(8))
+            addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_->fitProjection() }
+            setOnScrollChangeListener { _,_,_,_,_->if(glass.code!=null)glass.invalidate() }
         }
         frame.addView(header,-1,-2)
         frame.addView(workspace,LinearLayout.LayoutParams(-1,0,1f))
@@ -149,14 +159,8 @@ class RelicPanel : AppCompatActivity() {
         setColor(fill); cornerRadius=dp(PRISM_RADIUS_DP).toFloat()
         if(edge!=0)setStroke(dp(1),edge)
     }
-    private fun sheet(top:Boolean):GradientDrawable {
-        val colors=if(top)intArrayOf(0xf31a3249.toInt(),0xee101f35.toInt())
-            else intArrayOf(0xb51b304a.toInt(),0x5213253d,0xab102139.toInt())
-        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,colors).apply {
-            cornerRadius=dp(PRISM_RADIUS_DP).toFloat()
-            setStroke(dp(1),themeInk.opacity(if(top)78 else 55))
-        }
-    }
+    private fun sheet(top:Boolean,eye:Boolean=false)=
+        ChasedGlass(top,eye,themeInk,resources.displayMetrics.density,ripple)
     private fun text(value:String,size:Int=15,color:Int=ink,bold:Boolean=false)=TextView(this).apply {
         text=value;textSize=size.toFloat();setTextColor(color)
         if(bold)setTypeface(Typeface.DEFAULT,Typeface.BOLD)
@@ -296,14 +300,19 @@ class RelicPanel : AppCompatActivity() {
         }
     }
     private fun rgb(c:Int)="#%06X".format(java.util.Locale.ROOT,c and 0xffffff).encodeToByteArray()
-    private fun opened():Pair<PrismState,Int>{
+    private fun opened():Triple<PrismState,Int,Flux>{
         val accent=Relic.accent().decodeToString()
         val tint=if(accent.isEmpty())0xff90ead7.toInt() else Color.parseColor(accent)
-        return Relic.snapshot() to tint
+        return Triple(Relic.snapshot(),tint,Flux.entries[Relic.flux()])
     }
-    private fun enter(profile:Pair<PrismState,Int>){
+    private fun enter(profile:Triple<PrismState,Int,Flux>){
         state=profile.first
+        prismHue=PrismHue()
         themeInk=profile.second
+        fluxSerial++
+        flux=profile.third
+        queuedFlux=flux
+        glass.flux(flux)
         glass.color(themeInk)
         home()
     }
@@ -348,7 +357,7 @@ class RelicPanel : AppCompatActivity() {
     }
     private fun change(job:()->ByteArray, done:(String)->Unit){
         work({ job().decodeToString() to Relic.snapshot() }) { (id,updated)->
-            state=updated;done(id);glass.pulse()
+            state=updated;done(id)
         }
     }
 
@@ -387,11 +396,15 @@ class RelicPanel : AppCompatActivity() {
         header.background=sheet(true)
         // Both panes have the same edge and the same amount of air.
         (workspace.layoutParams as LinearLayout.LayoutParams).topMargin=dp(10)
-        workspace.background=sheet(false)
+        // Reserve the open upper edge for the engraved eye, not for a new
+        // control. Keep all content clear of the pinstripes and corner cuts.
+        val eye=vault==null && here.view!=Screen.Scan && resources.configuration.screenHeightDp>=520
+        workspace.background=sheet(false,eye)
+        workspace.setPadding(dp(1),dp(if(eye)30 else 1),dp(1),dp(7))
         val line=strip().apply {
             setPadding(workspace.paddingLeft+gutter,0,workspace.paddingRight+gutter,0)
         }
-        val own=here.view==Screen.QR && here.id==me.arc
+        val own=(here.view==Screen.QR || here.view==Screen.Flux) && here.id==me.arc
         val mark=FacetButton(this,themeInk,true).apply{
             hit(if(vault!=null)"Show my Prism" else if(own)"Close Prism" else "My Prism"){
                 when{
@@ -415,7 +428,7 @@ class RelicPanel : AppCompatActivity() {
         }
         line.flex(identity,dp(54))
         val receive=here.view==Screen.Scan || here.view==Screen.Review
-        line.put(plus().apply {
+        val receiveMark=plus().apply {
             isSelected=receive
             hit(if(receive)"Close scanner" else "Add"){
                 if(receive){
@@ -423,7 +436,13 @@ class RelicPanel : AppCompatActivity() {
                     pop()
                 }else push(Screen.Scan)
             }
-        },iconSlot,dp(54))
+        }
+        line.put(receiveMark,iconSlot,dp(54))
+        previewHeader={color->
+            name.setTextColor(color)
+            mark.ink=color
+            receiveMark.ink=color
+        }
         header.put(line)
         val tabs=strip()
         for(t in Tab.entries){
@@ -440,6 +459,7 @@ class RelicPanel : AppCompatActivity() {
     }
     private fun render(restoring:Boolean=false){
         val loc=here
+        if(loc.view!=Screen.Flux && flux!=queuedFlux)saveFlux()
         val shellPage=loc.view==Screen.List && tab==Tab.Mowsies && scribes
         if(!shellPage)adjustUntil=0L
         revision++
@@ -447,24 +467,23 @@ class RelicPanel : AppCompatActivity() {
         scanner?.Exit();scanner=null
         closeVault()
         startProjection()
+        glass.project(null)
+        glass.shield(false)
         content.removeAllViews();stage.removeAllViews();dock.removeAllViews()
         stage.setPadding(0,0,0,0)
         dock.setPadding(0,0,0,0);dock.background=null
         scroll.scrollTo(0,0)
         back.isEnabled=path.size>1 || tab!=Tab.Tails
         val clear=loc.view==Screen.Clear
-        glass.frost(clear)
+        val preview=loc.view==Screen.Flux
+        val projected=loc.view==Screen.QR || loc.view==Screen.Shared || loc.view==Screen.Review
+        val projection=projected || loc.view==Screen.Purge
+        scroll.isFillViewport=projected || preview
+        content.gravity=Gravity.TOP
+        content.setPadding(gutter,dp(1),gutter,dp(if(projected)6 else 12))
+        glass.frost(clear || preview,preview,preview || projected)
+        // Clear leaves the empty etched pane in front of the turning Prism.
         makeHeader()
-        workspace.animate().cancel()
-        if(clear){
-            workspace.animate().alpha(0f).setDuration(180).withEndAction {
-                if(here.view==Screen.Clear)workspace.visibility=View.INVISIBLE
-            }.start()
-        }else{
-            workspace.visibility=View.VISIBLE
-            if(workspace.alpha<1f)workspace.animate().alpha(1f).setDuration(160).start()
-        }
-        val projection=loc.view in listOf(Screen.QR,Screen.Shared,Screen.Review,Screen.Purge)
         scroll.animate().cancel()
         scroll.alpha=when {
             shellPage && adjustUntil>SystemClock.uptimeMillis() -> 1f
@@ -475,6 +494,7 @@ class RelicPanel : AppCompatActivity() {
         val item=find(loc.id)
         when(loc.view){
             Screen.Clear -> Unit
+            Screen.Flux -> fluxControls(true)
             Screen.List -> listing()
             Screen.Scan -> receive()
             Screen.Review,Screen.Shared -> projection(loc.ref!!,true)
@@ -511,7 +531,6 @@ class RelicPanel : AppCompatActivity() {
             add(this,1)
         }
     }
-    private fun facetName(name:String)=text(name,19,ink,true).apply {gravity=Gravity.CENTER}
     private fun facet(row:FacetRow){
         val ref=ScanProtocol.project(row)
         if(ref!=null)projection(ref,false,row) else label("Reference unavailable.")
@@ -542,10 +561,17 @@ class RelicPanel : AppCompatActivity() {
     }
     private fun projection(ref:ScanIdentity,received:Boolean,row:FacetRow?=null){
         val own=row?.arc==me.arc
-        val heading=facetHeading(if(own)ref.Name else row?.kind?:ref.Kind,own)
-        if(own)heading.hit("Edit Prism name"){push(Screen.Rename)}
-        // One feedback label, kept outside the code and its quiet zone.
-        val caption=if(own)heading else facetName(ref.Name)
+        // A Scribe still shares a Mowsie wire reference. Only the local
+        // heading uses its role; names, Arcs and QR bytes are untouched.
+        val kind=if(own)"PRISM" else (row?.kind ?: ref.Kind).uppercase(java.util.Locale.ROOT)
+        val heading=text(kind,16,themeInk,true).apply {
+            gravity=Gravity.CENTER;letterSpacing=.16f;minHeight=dp(38)
+        }
+        add(heading,0)
+        val caption=text(ref.Name,23,ink,true).apply {
+            gravity=Gravity.CENTER;minHeight=dp(48)
+            if(own)hit("Edit Prism name"){push(Screen.Rename)}
+        }
         val nameColor=if(row?.blocked==true)dim else ink
         caption.setTextColor(nameColor)
         val restore=Runnable {caption.text=ref.Name;caption.setTextColor(nameColor)}
@@ -557,15 +583,22 @@ class RelicPanel : AppCompatActivity() {
                     caption.postDelayed(restore,1350)
                 }.onFailure { say("Could not copy this QR.") }
             }
-            if(own)colorGesture({themeInk}){c,final->
-                color=c;glass.color(c)
+            colorGesture(prismHue,{themeInk}){c,final->
+                color=c
+                heading.setTextColor(c)
+                previewHeader(c)
+                glass.color(c)
                 if(final)saveTint(c)
             }
+            addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_->glass.invalidate() }
         }
-        val side=minOf(dp(294),resources.displayMetrics.widthPixels-dp(52),
-            (resources.displayMetrics.heightPixels-dp(470)).coerceAtLeast(dp(202))).coerceAtLeast(dp(120))
-        content.addView(tile,LinearLayout.LayoutParams(side,side).apply {gravity=Gravity.CENTER;topMargin=dp(3)})
-        if(!own)add(caption,9)
+        val side=dp(278)
+        content.addView(tile,LinearLayout.LayoutParams(side,side).apply{
+            gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(18)
+        })
+        glass.project(tile)
+        scroll.doOnNextLayout{fitProjection()}
+        add(caption,9)
         address(ref.PublicKey,underQr=true)
         if(received){
             val known=find(ref.PublicKey)
@@ -592,10 +625,97 @@ class RelicPanel : AppCompatActivity() {
                 }
             }
         }else if(own){
-            add(button("Crumbs"){authenticate(Vault.Crumbs)})
-            add(button("Recover"){authenticate(Vault.Recover)},8)
+            fluxControls(false)
         }else if(row!=null)relationship(row)
     }
+    private fun fitProjection(){
+        val tile=glass.code ?: return
+        if(scroll.width<=0 || scroll.height<=0)return
+        // Work from the measured viewport after insets and the action dock.
+        // Keep a scannable minimum on short screens and allow scrolling.
+        val room=scroll.width-content.paddingLeft-content.paddingRight
+        val side=minOf(dp(278),room,(scroll.height-dp(170)).coerceAtLeast(dp(176)))
+        if(side>0 && side!=tile.layoutParams.width){
+            tile.layoutParams=tile.layoutParams.apply{width=side;height=side}
+        }
+        // Align the tile to the same Horizon used for Tails and Flux.
+        // If content must scroll, keep the title visible above the tile.
+        if(tile.top>0 && side>0){
+            val before=tile.top-content.paddingTop
+            val pad=maxOf(dp(1),(glass.artHeight-side)/2-scroll.top-before)
+            if(pad!=content.paddingTop)content.setPadding(gutter,pad,gutter,content.paddingBottom)
+        }
+        glass.invalidate()
+    }
+    private fun prepareDock(){
+        dock.setPadding(dp(12),dp(6),dp(12),dp(11))
+    }
+    // Own Prism only. Keeping all three row heights fixed makes the same
+    // Flux target open AND close the live preview, even on a short screen.
+    private fun fluxControls(preview:Boolean){
+        prepareDock()
+        val row=dp(49)
+        dock.put(button("Flux"){if(preview)pop() else push(Screen.Flux,me.arc)},h=row)
+        if(!preview){
+            dock.put(button("Crumbs"){authenticate(Vault.Crumbs)},h=row,gap=9)
+            dock.put(button("Recover"){authenticate(Vault.Recover)},h=row,gap=9)
+            return
+        }
+        val label=text(flux.name,16,ink,true).apply {
+            gravity=Gravity.CENTER
+            background=pane()
+            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val slider=SeekBar(this).apply {
+            max=Flux.entries.lastIndex
+            progress=flux.ordinal
+            isSaveEnabled=false
+            keyProgressIncrement=1
+            setPadding(dp(20),0,dp(20),0)
+            val color=android.content.res.ColorStateList.valueOf(themeInk)
+            progressTintList=color
+            progressBackgroundTintList=android.content.res.ColorStateList.valueOf(dim.opacity(130))
+            thumbTintList=color
+            contentDescription="Flux: "+flux.name
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                private var dragging=false
+                override fun onStartTrackingTouch(v:SeekBar){dragging=true}
+                override fun onStopTrackingTouch(v:SeekBar){dragging=false;saveFlux()}
+                override fun onProgressChanged(v:SeekBar,position:Int,user:Boolean){
+                    if(!user || here.view!=Screen.Flux)return
+                    flux=Flux.entries[position]
+                    label.text=flux.name
+                    v.contentDescription="Flux: "+flux.name
+                    glass.flux(flux)
+                    if(!dragging)saveFlux() // keyboard and accessibility adjustments
+                }
+            })
+        }
+        dock.put(label,h=row,gap=9)
+        dock.put(FrameLayout(this).apply {background=pane();addView(slider,-1,-1)},h=row,gap=9)
+    }
+    private fun saveFlux(){
+        if(flux==queuedFlux)return
+        val chosen=flux
+        queuedFlux=chosen
+        val request=++fluxSerial
+        // Serialize with all other profile edits. No session work per frame.
+        worker.execute {
+            val fallback=runCatching{Relic.saveFlux(chosen.ordinal)}.exceptionOrNull()
+                ?.let{Flux.entries[Relic.flux()]} ?: return@execute
+            main.post {
+                if(isDestroyed || request!=fluxSerial)return@post
+                queuedFlux=fallback
+                if(flux==chosen){
+                    flux=fallback
+                    glass.flux(fallback)
+                    if(here.view==Screen.Flux)render()
+                }
+                say("Could not save Flux.")
+            }
+        }
+    }
+
     private fun relationship(row:FacetRow){
         fun action(mode:String):TextView {
             val active=row.merit==mode
@@ -613,16 +733,17 @@ class RelicPanel : AppCompatActivity() {
                 if(active)background=pane(tint.opacity(34),tint.opacity(120))
             }
         }
-        add(action("Pin"))
-        add(action("Block"),8)
+        prepareDock()
+        dock.put(action("Pin"))
+        dock.put(action("Block"),gap=9)
         if(row.kind=="Field" && !row.blocked && row.held!=null){
-            add(button(if(row.purging)"Purge requested" else "Purge"){push(Screen.Purge,row.arc)},8)
+            dock.put(button(if(row.purging)"Purge requested" else "Purge"){push(Screen.Purge,row.arc)},gap=9)
         }
         if(row.kind=="Scribe" && !row.blocked){
             val excluded=row.info=="Excluded"
-            add(button(if(excluded)"Allow" else "Shun"){
+            dock.put(button(if(excluded)"Allow" else "Shun"){
                 change({Relic.excludeFromShell(row.id,!excluded)}){render()}
-            },8)
+            },gap=9)
         }
     }
     // Credential verification gates only the private workspace. Older test
@@ -691,6 +812,10 @@ class RelicPanel : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if(Build.VERSION.SDK_INT>=26)content.importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         vault=request
+        glass.project(null)
+        glass.shield(true)
+        dock.removeAllViews();dock.setPadding(0,0,0,0)
+        scroll.isFillViewport=false;content.gravity=Gravity.TOP
         back.isEnabled=true
         val token=++revision
         if(state.rows.isNotEmpty())makeHeader()
@@ -798,7 +923,7 @@ class RelicPanel : AppCompatActivity() {
                 }finally { b.fill(0) }
             }){
                 drafts.clear()
-                enter(it);glass.pulse()
+                enter(it)
             }
         })
         add(button("Start over"){privatePage("Recover");recoverForm()})
@@ -1358,7 +1483,6 @@ class RelicPanel : AppCompatActivity() {
             drafts.remove(payment.field.arc)
             updated.onSuccess{state=it}
             find(payment.field.arc)?.let{select(it)} ?: home(Tab.Quarks)
-            glass.pulse()
             say(if(updated.isSuccess)"Admitted locally · Receipt unconfirmed"
                 else "Quark admitted. Check Tails before sending again.")
         }
@@ -1453,7 +1577,7 @@ class RelicPanel : AppCompatActivity() {
             val token=generation
             val version=revision
             worker.execute{
-                val result=runCatching {Relic.poll().decodeToString() to Relic.snapshot()}
+                val result=runCatching {Triple(Relic.poll().decodeToString(),Relic.snapshot(),Relic.lights())}
                 main.post {
                     if(isDestroyed || generation!=token || link.isEmpty())return@post
                     result.onFailure {
@@ -1461,9 +1585,9 @@ class RelicPanel : AppCompatActivity() {
                         pauseProjection()
                         main.postDelayed({startProjection()},2000)
                     }
-                    result.onSuccess { (next,projection) ->
+                    result.onSuccess { (next,projection,events) ->
+                        glass.traffic(events)
                         if(!busy && version==revision && (projection!=state || next!=link)){
-                            val animated=projection.feed!=state.feed
                             link=next;state=projection
                             if(here.view in listOf(Screen.List,Screen.Object,Screen.Purge)
                                 && !content.hasFocus() && !dock.hasFocus()){
@@ -1471,7 +1595,6 @@ class RelicPanel : AppCompatActivity() {
                                 render()
                                 scroll.post {scroll.scrollTo(0,offset)}
                             }
-                            if(animated)glass.pulse()
                         }
                         main.postDelayed(this,350)
                     }
@@ -1488,6 +1611,7 @@ class RelicPanel : AppCompatActivity() {
         }}
     }
     override fun onPause(){
+        if(here.view==Screen.Flux)saveFlux()
         resumed=false
         if(vault!=null)exitVault()
         glass.active(false);scanner?.Exit();super.onPause()

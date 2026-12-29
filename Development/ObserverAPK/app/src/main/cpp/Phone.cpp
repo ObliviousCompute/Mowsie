@@ -83,6 +83,17 @@ JNIEXPORT jbyteArray JNICALL JNI(recover)(JNIEnv* e,jobject,jbyteArray dir,jbyte
         return bytes(e,active().Arc());
     });
 }
+JNIEXPORT jint JNICALL JNI(flux)(JNIEnv*,jobject){
+    std::lock_guard lock(guard);
+    return session?static_cast<jint>(session->Flux()):2;
+}
+JNIEXPORT jbyteArray JNICALL JNI(saveFlux)(JNIEnv* e,jobject,jint level){
+    return call(e,[&]{active().SaveFlux(level);return bytes(e,"");});
+}
+JNIEXPORT jint JNICALL JNI(lights)(JNIEnv*,jobject){
+    std::lock_guard lock(guard);
+    return session?session->Lights():0;
+}
 JNIEXPORT jbyteArray JNICALL JNI(accent)(JNIEnv* e,jobject){
     return call(e,[&]{return bytes(e,active().Accent());});
 }

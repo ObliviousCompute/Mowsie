@@ -24,7 +24,6 @@ struct Random {
     double Float(double lo,double hi){
         return lo+(hi-lo)*static_cast<double>(Next()>>11)/9007199254740992.0;
     }
-    int Int(int lo,int hi){return lo+static_cast<int>(Next()%static_cast<std::uint64_t>(hi-lo+1));}
 };
 std::uint64_t PublicSeed(std::string_view key) {
     std::uint64_t seed=14695981039346656037ULL;
@@ -96,53 +95,40 @@ std::string Glyph(unsigned bits){
 
 Mesh Generate(std::string_view key){
     Random rng(PublicSeed(key));
-    const int sides=rng.Int(7,10);
-    const double phase=rng.Float(-.12,.12);
-    const double length=rng.Float(1.65,2.05);
-    const double upperY=rng.Float(.34,.57);
-    const double lowerY=rng.Float(-.93,-.64);
-    // Intentionally narrow, pointed SHARD rather than a broad gemstone.
-    // Slim both axes so it remains thin throughout the full 360-degree spin.
-    const double upperRx=rng.Float(.47,.59);
-    const double lowerRx=rng.Float(.44,.57);
-    const double upperRz=rng.Float(.32,.43);
-    const double lowerRz=rng.Float(.32,.45);
-    const double skew=rng.Float(-.12,.12);
+    // Opposite poles and two staggered pentagons. Only the geometry varies
+    // with the public identity; the 20 triangular faces always stay connected.
+    constexpr int sides=5;
+    const double h=1./std::sqrt(5.);
+    const double phase=rng.Float(0,2*pi/sides);
+    const double stretch=rng.Float(.975,1.035);
+    const double skew=rng.Float(-.085,.085);
     Mesh mesh;
-    mesh.vertices.push_back({rng.Float(-.06,.06),length,0.02});
-    for(int level=0;level<2;++level){
+    mesh.vertices.reserve(12);
+    mesh.triangles.reserve(20);
+    mesh.vertices.push_back({skew,stretch,rng.Float(-.075,.075)});
+    for(int ring=0;ring<2;++ring){
         for(int j=0;j<sides;++j){
-            const double theta=(2*pi*j)/sides+phase+(level==1?.08:0.)+rng.Float(-.045,.045);
-            const double radius=rng.Float(.94,1.06);
-            mesh.vertices.push_back({
-                (level==0?upperRx:lowerRx)*radius*std::cos(theta)+(level==0?skew:-.4*skew),
-                (level==0?upperY:lowerY)+rng.Float(-.07,.07),
-                (level==0?upperRz:lowerRz)*radius*std::sin(theta)});
+            const double angle=phase+(2*j+ring)*pi/sides+rng.Float(-.06,.06);
+            const double radius=2*h*rng.Float(.935,1.065);
+            const double y=(ring==0?h:-h)+rng.Float(-.055,.055);
+            mesh.vertices.push_back({radius*std::cos(angle)+skew*y,
+                                     y*stretch,radius*std::sin(angle)});
         }
     }
-    const int lowerTip=static_cast<int>(mesh.vertices.size());
-    mesh.vertices.push_back({rng.Float(-.06,.06),-length*.93,.025});
+    mesh.vertices.push_back({-skew,-stretch,rng.Float(-.075,.075)});
     for(int j=0;j<sides;++j){
-        const int k=(j+1)%sides;
-        mesh.triangles.push_back({0,1+k,1+j,j%4});
-    }
-    for(int j=0;j<sides;++j){
-        const int k=(j+1)%sides;
-        const int u=1+j,un=1+k,l=1+sides+j,ln=1+sides+k;
-        if(j%2){mesh.triangles.push_back({u,un,l,(j+2)%6});
-                mesh.triangles.push_back({un,ln,l,(j+3)%6});}
-        else {mesh.triangles.push_back({u,un,ln,(j+2)%6});
-              mesh.triangles.push_back({u,ln,l,(j+3)%6});}
-    }
-    for(int j=0;j<sides;++j){
-        const int k=(j+1)%sides;
-        mesh.triangles.push_back({lowerTip,1+sides+j,1+sides+k,(j+4)%6});
+        const int u=1+j, next=1+(j+1)%sides;
+        const int l=u+sides, lower=next+sides;
+        mesh.triangles.push_back({0,next,u,j%4});
+        mesh.triangles.push_back({u,next,l,(j+2)%6});
+        mesh.triangles.push_back({next,lower,l,(j+3)%6});
+        mesh.triangles.push_back({11,l,lower,(j+4)%6});
     }
     return mesh;
 }
 
 std::vector<Cell> Render(const Mesh& mesh,int columns,int rows,double seconds,
-                         Rgb primary,Rgb secondary,bool outlines){
+                         Rgb primary,Rgb secondary){
     std::vector<Cell> cells;
     if(columns<8||rows<5||mesh.vertices.empty())return cells;
     const int width=columns*2,height=rows*4;
@@ -153,8 +139,8 @@ std::vector<Cell> Render(const Mesh& mesh,int columns,int rows,double seconds,
     constexpr double cycle=Relic::Hex::FluxSeconds<4>;
     const double phase=2*pi*std::fmod(seconds,cycle)/cycle;
     const double yaw=phase+.32;
-    const double pitch=.09+.11*std::sin(phase);
-    const double roll=.022*std::sin(phase);
+    const double pitch=.48+.12*std::sin(phase);
+    const double roll=.15+.085*std::sin(phase);
     const double bob=.045*std::sin(phase);
     double minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9,minZ=1e9,maxZ=-1e9;
     for(Vec3 v:mesh.vertices){
@@ -163,10 +149,13 @@ std::vector<Cell> Render(const Mesh& mesh,int columns,int rows,double seconds,
         minZ=std::min(minZ,v.z);maxZ=std::max(maxZ,v.z);
     }
     const Vec3 center{(minX+maxX)*.5,(minY+maxY)*.5,(minZ+maxZ)*.5};
-    // Scale by height; horizontal projection is independent. Above 16 rows,
-    // leave extra room for the shard tips during rotation.
-    const double fill=rows<=16?.942:.91;
-    const double scale=height*fill/std::max(.1,maxY-minY);
+    // One scale for the entire spin, bounded on both Braille axes.
+    double radius=.1;
+    for(auto v:mesh.vertices){
+        const auto p=Minus(v,center);
+        radius=std::max(radius,std::sqrt(Dot(p,p)));
+    }
+    const double scale=.45*std::min(width,height)/radius;
     std::vector<Vec3> rotated;
     std::vector<Projected> projected;
     rotated.reserve(mesh.vertices.size());projected.reserve(mesh.vertices.size());
@@ -174,7 +163,7 @@ std::vector<Cell> Render(const Mesh& mesh,int columns,int rows,double seconds,
         v=Rotate(Minus(v,center),yaw,pitch,roll);
         rotated.push_back(v);
         const double perspective=6.0/(6.0-v.z);
-        projected.push_back({width*.5+v.x*scale*perspective*.88,
+        projected.push_back({width*.5+v.x*scale*perspective,
                              height*.5+.5-(v.y+bob)*scale*perspective,v.z});
     }
     const Vec3 light=Normalize({-.58,.68,1.3});
@@ -211,27 +200,6 @@ std::vector<Cell> Render(const Mesh& mesh,int columns,int rows,double seconds,
                 const std::size_t idx=static_cast<std::size_t>(y*width+x);
                 if(z>depth[idx]){
                     depth[idx]=z;visible[idx]=1;color[idx]=shade;
-                }
-            }
-        }
-    }
-    // Lightly brighten visible facet boundaries without drawing hidden edges.
-    if(outlines){
-        for(const auto& face:mesh.triangles){
-            for(const auto& [a,b]:std::array<std::pair<int,int>,3>{{
-                {face.a,face.b},{face.b,face.c},{face.c,face.a}}}){
-                const auto p=projected[static_cast<std::size_t>(a)];
-                const auto q=projected[static_cast<std::size_t>(b)];
-                const int steps=std::max(1,static_cast<int>(std::ceil(
-                    std::max(std::abs(q.x-p.x),std::abs(q.y-p.y))*1.4)));
-                for(int j=0;j<=steps;++j){
-                    const double t=static_cast<double>(j)/steps;
-                    const int x=static_cast<int>(std::lround(p.x+(q.x-p.x)*t));
-                    const int y=static_cast<int>(std::lround(p.y+(q.y-p.y)*t));
-                    if(x<0||x>=width||y<0||y>=height)continue;
-                    const std::size_t idx=static_cast<std::size_t>(y*width+x);
-                    if(visible[idx]&&p.z+(q.z-p.z)*t>=depth[idx]-.065)
-                        color[idx]=Mix(color[idx],{225,228,249},.24);
                 }
             }
         }

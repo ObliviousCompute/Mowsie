@@ -58,6 +58,7 @@ inline std::string Inspect(std::string_view words) {
 
 class Session {
     Attune local;
+    std::uint64_t seenRx=0,seenTx=0,seenField=0;
     Core::Key me{};
     std::map<Core::Key,Attune::StockScribe> offers;
     std::string mode(const Core::Key& arc) const {
@@ -114,6 +115,33 @@ public:
                 local.GlassAccent=Attune::ValidAccent(legacyAccent)?std::string(legacyAccent):defaults.GlassAccent;
         }
         local.ConjurePortable(stock);
+        seenField=local.Geometry.FieldRevision();
+    }
+    unsigned Flux() const {return local.GlassFlux;}
+    void SaveFlux(int level){
+        Require(level>=0 && level<=3,"Choose a Flux level.");
+        const auto before=local.GlassFlux;
+        if(before==static_cast<unsigned>(level))return;
+        local.GlassFlux=static_cast<unsigned>(level);
+        if(!local.Recite()){
+            local.GlassFlux=before;
+            throw std::runtime_error("save");
+        }
+    }
+    // Coalesce activity between polls, without draining or enabling packet capture.
+    int Lights(){
+        int flags=0;
+        if(local.Udp){
+            const auto& totals=local.Udp->TrafficTotals();
+            if(totals.Rx!=seenRx)flags|=1;
+            if(totals.Tx!=seenTx)flags|=2;
+            seenRx=totals.Rx;seenTx=totals.Tx;
+        }
+        if(seenField!=local.Geometry.FieldRevision()){
+            flags|=4;
+            seenField=local.Geometry.FieldRevision();
+        }
+        return flags;
     }
     const std::string& Accent() const {return local.GlassAccent;}
     void SaveAccent(const std::string& color){
@@ -310,6 +338,7 @@ public:
     void Disconnect(){
         if(!local.Udp)return;
         local.Udp.reset();
+        seenRx=seenTx=0;
         local.Flush();
     }
     std::string Link() const {

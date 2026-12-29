@@ -1,7 +1,6 @@
 package com.mowsie.app
 
 import android.animation.ValueAnimator
-import android.view.animation.LinearInterpolator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,7 +8,6 @@ import android.graphics.*
 import android.os.Build
 import android.view.*
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.core.view.doOnLayout
 import androidx.core.content.FileProvider
@@ -23,101 +21,150 @@ internal const val PRISM_RADIUS_DP=15
 internal fun Context.dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
 internal fun Int.opacity(alpha: Int) = ColorUtils.setAlphaComponent(this, alpha)
 
-/** Only the faceted crystal moves. Neither list layout nor header is animated each frame. */
-internal class PrismGlass(context: Context) : FrameLayout(context) {
-    private val jewel = ImageView(context).apply {
-        setImageResource(R.drawable.lightcrystal)
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        alpha = .52f
+/** The backdrop is a separate view. No header, list or accessibility tree is
+ * animated. Vsync drives the artwork only while a visible effect needs it. */
+internal class PrismGlass(context:Context) : View(context), Choreographer.FrameCallback {
+    private val sky=Paint()
+    private val veil=Paint()
+    private val light=PrismLight(resources)
+    private val clock=PrismClock()
+    private val vsync=Choreographer.getInstance()
+    private var frameTime=0L
+    private var requested=false
+    private var foreground=false
+    private var motion=true
+    private var paneTop=0
+    private var controls=0
+    var code:PublicCode?=null
+        private set
+    private val location=IntArray(2)
+    private val tile=Rect()
+    private var shielded=true
+    private var clear=false
+    private var preview=false
+    private var docked=false
+    // Reserve the three fixed action rows even when the list replaces them.
+    // The QR name + Arc need 32dp more clearance below than the title above.
+    private val reserve=context.dp(6)+3*context.dp(49)+2*context.dp(9)+context.dp(11)+context.dp(32)
+    private val compact=context.dp(200)
+    val artHeight:Int get(){
+        val room=(height-paneTop-margin).coerceAtLeast(0)
+        return (room-reserve).coerceAtLeast(minOf(room,compact))
     }
-    // The crystal sits directly behind the lower pane, not the header.
-    private var paneTop = 0
+    private val margin=context.dp(10)
+    private var tint=Color.rgb(137,231,218)
+    private var choice=Flux.Normal
+
+    init { importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+
     fun belowHeader(top:Int){
         if(paneTop==top)return
         paneTop=top
-        requestLayout()
-    }
-    private val sky = Paint()
-    private val veil = Paint()
-    // Alpha pulses and navigation must not restart the eight-second motion.
-    private var driftY=0f
-    private val drift=ValueAnimator.ofFloat(0f,1f).apply {
-        duration=8000
-        repeatCount=ValueAnimator.INFINITE
-        interpolator=LinearInterpolator()
-        addUpdateListener {
-            val range=minOf(context.dp(12).toFloat(),jewel.height*.085f)
-            driftY=range*kotlin.math.sin(it.animatedFraction*2*Math.PI).toFloat()
-            invalidate()
-        }
-    }
-    private var clear = false
-    private var tint = Color.rgb(137,231,218)
-    init {
-        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        setWillNotDraw(false)
-        addView(jewel, LayoutParams(-1,-1,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        frost(false)
-    }
-    fun color(value: Int) {
-        tint = value
-        if (width > 0 && height > 0) gradients(width,height)
-    }
-    private fun gradients(w: Int,h: Int) {
-        sky.shader = LinearGradient(0f,0f,0f,h.toFloat(),
-            intArrayOf(0xff050c17.toInt(),0xff0a1226.toInt(),0xff040912.toInt()),null,Shader.TileMode.CLAMP)
-        veil.shader = RadialGradient(w*.5f,h*.56f,maxOf(w,h)*.46f,
-            intArrayOf(0x54675cd5, tint.opacity(18), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
         invalidate()
     }
-    override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
-        val total=MeasureSpec.getSize(heightMeasureSpec)
-        val available=(total-paneTop-context.dp(10)).coerceAtLeast(1)
-        val params=jewel.layoutParams as LayoutParams
-        params.height=(available*.68f).toInt().coerceAtLeast(1)
-        params.topMargin=paneTop+(available-params.height)/2
-        super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+    fun aboveControls(size:Int){
+        if(controls==size)return
+        controls=size
+        if(docked)invalidate()
     }
-    override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) {
+    fun color(value:Int){
+        tint=value
+        if(width>0 && height>0)gradients(width,height)
+    }
+    private fun gradients(w:Int,h:Int){
+        sky.shader=LinearGradient(0f,0f,0f,h.toFloat(),
+            intArrayOf(0xff050c17.toInt(),0xff0a1226.toInt(),0xff040912.toInt()),null,Shader.TileMode.CLAMP)
+        veil.shader=RadialGradient(w*.5f,h*.56f,maxOf(w,h)*.46f,
+            intArrayOf(0x54675cd5,tint.opacity(18),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+        invalidate()
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
         if(w>0 && h>0)gradients(w,h)
     }
-    // Translate only the artwork. The background is decorative and must not
-    // continually issue bounds-change events to accessibility services.
-    override fun dispatchDraw(canvas:Canvas){
-        val mark=canvas.save()
-        canvas.translate(0f,driftY)
-        super.dispatchDraw(canvas)
-        canvas.restoreToCount(mark)
+    fun project(view:PublicCode?){
+        code=view
+        invalidate()
     }
-    override fun onDraw(c: Canvas) {
+    fun shield(value:Boolean){
+        if(shielded!=value){shielded=value;invalidate()}
+    }
+    // Work in the backdrop coordinates, not display coordinates. The scroll
+    // offset, bars, font scale and extra action rows can differ on every QR.
+    private fun projectedTile():Rect?{
+        val v=code ?: return null
+        if(!v.isAttachedToWindow || v.width==0 || v.height==0)return null
+        getLocationInWindow(location)
+        val x=location[0]
+        val y=location[1]+paneTop
+        v.getLocationInWindow(location)
+        val l=location[0]-x
+        val t=location[1]-y
+        tile.set(l,t,l+v.width,t+v.height)
+        return tile
+    }
+    override fun onDraw(c:Canvas){
         c.drawPaint(sky)
-        if(width>0 && height>0)c.drawPaint(veil)
+        c.drawPaint(veil)
+        val mark=c.save()
+        c.translate(0f,paneTop.toFloat())
+        val available=height-paneTop-margin-(if(docked)controls else 0)
+        c.clipRect(margin,0,width-margin,available)
+        light.draw(c,clock,frameTime,width,available,clear,artHeight,projectedTile(),shielded)
+        c.restoreToCount(mark)
     }
-    fun active(visible:Boolean) {
-        if(!visible){
-            if(drift.isRunning)drift.pause()
-            jewel.animate().cancel()
-            return
+    private fun schedule(){
+        val animate=foreground && isAttachedToWindow && windowVisibility==VISIBLE && clock.running()
+        if(animate==requested)return
+        requested=animate
+        if(animate)vsync.postFrameCallback(this) else vsync.removeFrameCallback(this)
+    }
+    override fun doFrame(nanos:Long){
+        requested=false
+        if(!foreground || !isAttachedToWindow || windowVisibility!=VISIBLE || !clock.running())return
+        if(clock.frameDue(nanos,clear)){
+            frameTime=nanos
+            clock.sample(nanos,light.routeCount)
+            invalidate()
         }
-        if(drift.isPaused)drift.resume()
-        else if(!drift.isStarted && (Build.VERSION.SDK_INT<26 || ValueAnimator.areAnimatorsEnabled()))drift.start()
-        jewel.alpha=if(clear)1f else .63f
+        schedule()
     }
-    fun frost(uncover:Boolean) {
+    private fun refresh(){
+        // Respect system reduced motion except in the explicit graphics preview.
+        clock.configure(if(motion || preview)choice else Flux.Off,preview)
+        invalidate()
+        schedule()
+    }
+    fun flux(value:Flux){
+        choice=value
+        refresh()
+    }
+    fun traffic(events:Int){
+        if(events==0 || !foreground || preview)return
+        clock.offer(events)
+        schedule()
+    }
+    fun frost(uncover:Boolean,demo:Boolean,personal:Boolean){
+        if(clear==uncover && preview==demo && docked==personal)return
+        docked=personal
         clear=uncover
-        if(Build.VERSION.SDK_INT>=31){
-            val r=context.dp(5).toFloat()
-            jewel.setRenderEffect(if(clear)null else RenderEffect.createBlurEffect(r,r,Shader.TileMode.CLAMP))
-        }
-        jewel.animate().alpha(if(clear)1f else .63f).setDuration(185).start()
+        preview=demo
+        refresh()
     }
-    fun pulse() {
-        if(clear)return
-        jewel.animate().cancel()
-        jewel.alpha = 1f
-        jewel.animate().alpha(if (clear) 1f else .63f).setDuration(650).start()
+    fun active(visible:Boolean){
+        foreground=visible
+        if(!visible)clock.clear()
+        motion=Build.VERSION.SDK_INT<26 || ValueAnimator.areAnimatorsEnabled()
+        refresh()
     }
-    override fun onDetachedFromWindow() { drift.cancel();jewel.animate().cancel();super.onDetachedFromWindow() }
+    override fun onWindowVisibilityChanged(visibility:Int){
+        super.onWindowVisibilityChanged(visibility)
+        if(visibility!=VISIBLE)clock.clear()
+        schedule()
+    }
+    override fun onDetachedFromWindow(){
+        active(false)
+        super.onDetachedFromWindow()
+    }
 }
 
 /** A visual reveal only, not an authentication gate. Both halves leave the
@@ -142,8 +189,10 @@ internal fun FrameLayout.partDoors() {
 }
 
 /** The single finder mark is a control, not a tiny scannable code. */
-internal class FacetButton(context: Context, private val ink: Int, private val filled: Boolean,
+internal class FacetButton(context: Context, ink: Int, private val filled: Boolean,
                            private val actionMark:Boolean=false) : View(context) {
+    var ink=ink
+        set(value){field=value;invalidate()}
     var send=false
         set(value){field=value;invalidate()}
     var refresh=false
@@ -189,15 +238,23 @@ internal class FacetButton(context: Context, private val ink: Int, private val f
     }
 }
 
-/** A tap copies, a drag edits hue and lightness. A drag never fires the tap. */
-internal fun View.colorGesture(initial: () -> Int, change: (Int,Boolean) -> Unit) {
+// One per open Prism. A black or white RGB value cannot carry the last hue.
+internal class PrismHue(var degrees: Float = 180f)
+
+/** A tap copies. A drag covers the full color wheel and black-to-white range. */
+internal fun View.colorGesture(hue: PrismHue, initial: () -> Int, change: (Int,Boolean) -> Unit) {
     val slop=ViewConfiguration.get(context).scaledTouchSlop
     var x=0f; var y=0f; var base=0; var drag=false; var value=0
+    val hsl=FloatArray(3)
+    var startHue=0f; var startLight=0f
     setOnTouchListener { view, event ->
         when(event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 view.parent?.requestDisallowInterceptTouchEvent(true)
                 x=event.rawX; y=event.rawY; base=initial(); drag=false; value=base
+                ColorUtils.colorToHSL(base,hsl)
+                startHue=if(hsl[1]==0f)hue.degrees else hsl[0]
+                startLight=hsl[2]
                 view.isPressed=true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -207,24 +264,21 @@ internal fun View.colorGesture(initial: () -> Int, change: (Int,Boolean) -> Unit
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
                 if(drag) {
-                    val h=FloatArray(3)
-                    ColorUtils.colorToHSL(base,h)
-                    h[0]=(h[0]+dx*420f/resources.displayMetrics.widthPixels+720f)%360f
-                    h[1]=.87f
-                    h[2]=(h[2]-dy/resources.displayMetrics.heightPixels).coerceIn(.57f,1f)
-                    value=ColorUtils.HSLToColor(h)
-                    // Even the darkest blue must read against smoked glass.
-                    while(h[2]<1f && ColorUtils.calculateLuminance(value)<.35){
-                        h[2]=minOf(1f,h[2]+.02f)
-                        value=ColorUtils.HSLToColor(h)
-                    }
+                    val angle=startHue+dx*360f/view.width.coerceAtLeast(1)
+                    hsl[0]=((angle%360f)+360f)%360f
+                    hsl[1]=1f
+                    hsl[2]=(startLight-dy/view.height.coerceAtLeast(1)).coerceIn(0f,1f)
+                    value=ColorUtils.HSLToColor(hsl)
                     change(value,false)
                 }
             }
             MotionEvent.ACTION_UP -> {
                 view.isPressed=false
                 view.parent?.requestDisallowInterceptTouchEvent(false)
-                if (drag) change(value,true) else view.performClick()
+                if (drag) {
+                    hue.degrees=hsl[0]
+                    change(value,true)
+                } else view.performClick()
             }
             MotionEvent.ACTION_CANCEL -> {
                 view.isPressed=false
@@ -257,7 +311,7 @@ internal class PublicCode(context: Context, val payload: String, tint: Int) : Vi
     override fun onDraw(c: Canvas) {
         val side=minOf(width,height)
         c.translate((width-side)/2f,(height-side)/2f)
-        brush.color=0x82051020.toInt()
+        brush.color=0xa2051020.toInt()
         val r=context.dp(PRISM_RADIUS_DP).toFloat()
         c.drawRoundRect(0f,0f,side.toFloat(),side.toFloat(),r,r,brush)
         paint(c,side)

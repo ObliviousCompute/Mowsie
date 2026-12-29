@@ -243,7 +243,10 @@ public:
     Worm Snapshot(const Core::Key& address);
     Published Prepare(const Core::Key& address,WormMessage message);
     void Commit(const Core::Key& address,Published update);
+    // Transient edge signal for observers, never part of economic state.
+    std::uint64_t FieldRevision() const {return fieldRevision;}
 private:
+    std::uint64_t fieldRevision=0;
     Core::Horizon Core;
     Core::Outcome Apply(Core::Phase evidence,bool projected);
     friend struct Relic::Attune;
