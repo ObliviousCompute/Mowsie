@@ -4,7 +4,7 @@
 
 Copyright © 2026 ObliviousCompute
 
-Mowsie is a working implementation of [Oblivious Compute](https://github.com/ObliviousCompute/ObliviousCompute).
+Mowsie is a working implementation of [Oblivious Compute](https://github.com/ObliviousCompute).
 Except where otherwise noted, Mowsie is licensed under the [Apache License, Version 2.0](./LICENSE).
 
 Third-party materials retain their own copyrights and license terms. These notices

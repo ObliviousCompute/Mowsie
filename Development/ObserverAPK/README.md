@@ -1,6 +1,6 @@
 # Mowsie Relic ∙ Android ARM64 test app
 
-[**Mowsie**](../../README.md) runs on [**Oblivious Compute**](https://github.com/ObliviousCompute/ObliviousCompute).
+[**Mowsie**](../../README.md) runs on [**Oblivious Compute**](https://github.com/ObliviousCompute).
 The Android Observer uses the C++ Relic through JNI. It installs as **Mowsie Relic** (`com.mowsie.app.relic`),
 separate from the historical simulation (`com.mowsie.app`). Use disposable data.
 There is no app password. Anyone with the unlocked phone can use this
@@ -225,7 +225,7 @@ demo binary was not modified.
 | `Settings.kt` | Appearance, Secret and Recovery UI; Stasis is not yet implemented |
 | `PulpData.kt` | **Synthetic UI data only**; not authorized balances or network state |
 
-Editable vector source artwork is in [Artifacts](../../Artifacts/). Android raster resources are under `app/src/main/res/`.
+Editable vector source artwork is in [Artifacts](../Artifacts/). Android raster resources are under `app/src/main/res/`.
 
 ## Historical demo boundaries
 

@@ -4,7 +4,7 @@
 
 ***An oblivious monetary network.***
 
-> **Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute/ObliviousCompute).
+> **Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute).
 
 ---
 
@@ -23,7 +23,7 @@
 
 </details>
 
-<a href="./Artifacts/Mobile.png"><img src="./Artifacts/Mobile.png" width="576" alt="Finneyus’s public QR code and recent Tails side by side on Android"></a>
+<a href="./Development/Artifacts/Mobile.png"><img src="./Development/Artifacts/Mobile.png" width="576" alt="Mobile"></a>
 
 ---
 
@@ -32,7 +32,7 @@
 > **Download** [**`Mowsie.AppImage`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage)<br>
 > *Alpha* ∙ x86‑64 ∙ 5.06 MiB
 
-![Yamamoto’s Linux terminal showing the Prism roster, incoming payments and Worm messages](./Artifacts/Desktop.png)
+![Desktop](./Development/Artifacts/Desktop.png)
 
 ---
 
