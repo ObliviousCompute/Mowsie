@@ -23,12 +23,16 @@
 
 </details>
 
+![Finneyus’s public QR code and recent Tails side by side on Android](./Artifacts/Mobile.png)
+
 ---
 
 ## 🐧 Desktop 🐧
 
 > **Download** [**`Mowsie.AppImage`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage)<br>
 > *Alpha* ∙ x86‑64 ∙ 5.06 MiB
+
+![Yamamoto’s Linux terminal showing the Prism roster, incoming payments and Worm messages](./Artifacts/Desktop.png)
 
 ---
 
