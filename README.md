@@ -9,7 +9,7 @@
 ## 🤖 Mobile 🤖
 
 > **Download** [**`Mowsie.apk`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.apk)<br>
-> *Alpha* ∙ ARM64 ∙ 3.91 MiB
+> *Alpha* ∙ ARM64 ∙ 4.41 MiB
 
 <details>
 <summary>Try it with a friend</summary>
@@ -21,7 +21,7 @@
 
 </details>
 
-<a href="./Development/Artifacts/Mobile.png"><img src="./Development/Artifacts/Mobile.png" width="576" alt="Mobile"></a>
+<p align="left"><a href="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif"><img src="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif" width="360" alt="BoogieMan"></a></p>
 
 ---
 
