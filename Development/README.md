@@ -1,8 +1,10 @@
 # 🪄 Conjurers 🪄
 
-***Two Observers. One Relic.***
+***Reality is perception. Perception is reality.***
 
-[**Mowsie**](../README.md) has two interfaces: a [Kotlin app for Android](./ObserverAPK/) and a [C++ terminal for Linux](./ObserverC++/). Each Observer runs its own copy of the [**Relic**](./Relic/), the C++ engine that handles private messages and checks transfers.
+Every Observer runs its own copy of the [**Relic**](./Relic/), the C++ engine that processes transitory objects and independently determines which changes to accept.
+
+The **Observer** provides a window into the Relic. [**Mowsie**](../README.md) currently has two Observers: a [Kotlin app for Android](./ObserverAPK/) and a [C++ terminal for Linux](./ObserverC++/).
 
 > **Build from source** **`⟶`**[**`Android`**](#android)`∙`[**`Linux`**](#linux)
 
@@ -12,11 +14,12 @@
 
 ![The Relic: a faceted Prism inside the Shell, with the Oblivious Core at its center.](./Artifacts/Relic.jpg)
 
-> *Finneyus sends Yamamoto [12 Sprinkles](./Artifacts/Desktop.png) for a maple bar. What happens on Yamamoto’s device?*
+> *Alice sends Charlie 6 Sprinkles for a maple bar. What happens on Charlie’s device?*
 
 - **[Shell](./Relic/Shell/)** receives the signed transfer, called a **Quark**, either directly or through a relay.
-- **[Prism](./Relic/Shell/Prism/)** holds Yamamoto’s local view of **Bob's Donuts**, the Field where Sprinkles are the currency.
-- **[Oblivious Core](./Relic/Core/)** checks the Quark against the Field’s rules and current state. Only an accepted transfer changes the balances.
+- **[Prism](./Relic/Shell/Prism/)** holds Charlie’s local view of **Bob’s Donuts**, the Field where Sprinkles are the currency.
+- **[Oblivious Core](./Relic/Core/)** checks the Quark against the Field’s rules and current state.
+- **[Shell](./Relic/Shell/)** forwards the accepted Quark to Charlie’s Scribes. Each Prism that independently accepts the transfer updates its [**Singularity**](./Relic/Core/Void/Singularity/).
 
 <details>
 <summary>How does a payment differ from a private message?</summary>
