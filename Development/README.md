@@ -20,9 +20,9 @@ The **Observer** provides a window into the Relic. [**Mowsie**](../README.md) cu
 - **[Prism](./Relic/Shell/Prism/)** holds Charlie’s local view of **Bob’s Donuts**, the Field where Sprinkles are the currency.
 - **[Core](./Relic/Core/)** checks the Quark against the Field’s rules and current state.
 - **[Shell](./Relic/Shell/)** forwards the admissible Quark to Charlie’s Scribes.
-- **[Scribes](./Relic/Shell/Refract/)** repeat the same procedure, projecting the Quark to the Origins etched into the Field’s Facet.
+- **[Scribes](./Relic/Shell/Refract/)** repeat the same process. Each projects the Quark to its local Origins etched into the Field’s Facet.
 
-*Each Prism that independently accepts the transfer updates its [**Singularity**](./Relic/Core/Void/Singularity/).*
+*Each Prism that finds the transfer admissible updates its [**Singularity**](./Relic/Core/Void/Singularity/).*
 
 <details>
 <summary>How does a payment differ from a private message?</summary>
