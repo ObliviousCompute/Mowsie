@@ -11,6 +11,8 @@
 > **Download** [**`Mowsie.apk`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.apk)<br>
 > *Alpha* ∙ ARM64 ∙ 4.41 MiB
 
+<p align="left"><a href="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif"><img src="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif" width="360" alt="BoogieMan"></a></p>
+
 <details>
 <summary>Try it with a friend</summary>
 
@@ -21,8 +23,6 @@
 
 </details>
 
-<p align="left"><a href="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif"><img src="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif" width="360" alt="BoogieMan"></a></p>
-
 ---
 
 ## 🐧 Desktop 🐧
@@ -31,6 +31,16 @@
 > *Alpha* ∙ x86‑64 ∙ 5.06 MiB
 
 ![Desktop](./Development/Artifacts/Desktop.png)
+
+<details>
+<summary>Run a Lantern</summary>
+
+1. **Advertise your Prism.** On **Relic**, switch **Mowsie** to **Scribe**.
+2. **Public IP.** Static is best. Dynamic works too.
+3. **UDP port.** Any port works. We recommend `42424` for consistency.
+4. *Lanterns can still send Salt and chat while caching and relaying traffic for others.*
+
+</details>
 
 > *Speak privately. Send directly. Share freely.*
 
