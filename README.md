@@ -1,8 +1,8 @@
 # 🔮 Mowsie 🔮
 
-**Speak privately. Send directly. Share freely.**
+**An oblivious monetary network.**
 
-***An oblivious monetary network.***
+***Speak privately. Send directly. Share freely.***
 
 > **Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute).
 
