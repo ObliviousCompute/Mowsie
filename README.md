@@ -38,7 +38,7 @@
 
 ## 🪄 Conjurers 🪄
 
-For source code and build instructions, see [**`Development`**](./Development/).
+**Explore the source, shape reality** **`⟶`**[**`Development`**](./Development/)
 
 ---
 
