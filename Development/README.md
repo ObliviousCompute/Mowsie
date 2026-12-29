@@ -2,11 +2,9 @@
 
 ***Reality is perception. Perception is reality.***
 
-Every Observer runs its own copy of the [**Relic**](./Relic/), the C++ engine that processes transitory objects and independently determines which changes to accept.
+Every Mowsie runs its own C++ engine called the [**Relic**](./Relic/).
 
-The **Observer** provides a window into the Relic. [**Mowsie**](../README.md) currently has two Observers: a [Kotlin app for Android](./ObserverAPK/) and a [C++ terminal for Linux](./ObserverC++/).
-
-> **Build from source** **`⟶`**[**`Android`**](#android)`∙`[**`Linux`**](#linux)
+Observer modules provide a window into the Relic. [**Mowsie**](../README.md) currently has two Observers, one written in [**Kotlin**](./ObserverAPK/) and the other in [**C++**](./ObserverC++/).
 
 ---
 
@@ -14,105 +12,51 @@ The **Observer** provides a window into the Relic. [**Mowsie**](../README.md) cu
 
 ![The Relic: a faceted Prism inside the Shell, with the Oblivious Core at its center.](./Artifacts/Relic.jpg)
 
-> *Alice sends Charlie 6 Sprinkles for a maple bar. What happens next?*
-
-- **Shell** receives the signed transfer, called a **Quark**, either directly or through a relay.
-- **Prism** holds Charlie’s local view of **Bob’s Donuts**, the Field where Sprinkles are the currency.
-- **Core** checks the Quark against the Field’s rules and current state.
-- **Shell** forwards the admissible Quark to Charlie’s Scribes.
-- **Scribes** repeat the same process. Each projects the Quark to its local Origins etched into the Field’s Facet.
-
-*Each Prism that finds the transfer admissible updates its Singularity.*
+> *A Prism is composed of Facets. Each Facet reflects a Mowsie’s local view of Oblivion.*
 
 <details>
-<summary>How does a payment differ from a private message?</summary>
+<summary>What is Salt?</summary>
 
-A **Field** defines a currency. Its [**Singularity**](./Relic/Core/Void/Singularity/) records the current balances and the evidence behind them. Each Relic decides locally which changes to accept.
+**Salt** is the unit of value in a **Field**. Whoever creates the Field names its currency and sets the total supply. In **Bob’s Donuts**, one unit of Salt is one Sprinkle.
 
-A **Worm** carries a private conversation. Its **Worm Head** holds a rolling window of encrypted messages. Sharing a public reference to the Worm does not grant access. Sending someone a **Scale** does.
+Alice sends Charlie **6 Sprinkles** to pick up a maple bar for her. Her Relic signs a transfer called a **Quark**. If Charlie’s Relic accepts the Quark, Alice’s balance falls by six and Charlie’s rises by six in his local copy of the Field.
+
+The Field’s **Singularity** records those balances and the evidence behind them. The total supply, or **Mass**, stays the same.
 
 </details>
 
 <details>
-<summary>Where do Scribes fit in?</summary>
+<summary>Payments versus messaging</summary>
 
-A **Scribe** helps other devices find one another and relays messages and transfers. It cannot decide which transfers your Relic accepts.
+A **Quark** moves Salt. Its signature lets each Relic verify the transfer, but anyone who sees the Quark can read its memo.
 
-Our test setup pairs a Pixel 3a XL with a Raspberry Pi in the hallway. The always-on Pi is a **Lantern**. Its Scribe is **MrScuttleButtons**.
+A **Worm** carries a private conversation. The **Worm Head** holds a rolling window of encrypted messages. Sharing the Worm’s address tells someone where to look. Sending them a **Scale** gives them access.
 
 </details>
 
----
+<details>
+<summary>What makes a Scribe different?</summary>
 
-## 🛠️ Build from source 🛠️
+A **Scribe** is a Mowsie that helps others find one another. It also caches evidence and relays traffic. You can still send Salt and chat while running a Scribe.
 
-### Android
+A Scribe can pass a Quark along. Only your own Relic decides whether to accept it.
 
-Follow the [ARM64 build instructions](./ObserverAPK/README.md#build-the-test-app) on a Linux x86-64 host. Run `./native-deps.sh` in `Development/ObserverAPK` before syncing the project in Android Studio.
-
-> **Use a test identity.** The Android preview is test-signed and has no app password. Uninstalling it erases local data. Your twelve recovery words restore your identity, not your history.
-
-### Linux
-
-For a desktop or a 64-bit Raspberry Pi, install Git, a C++20 compiler, CMake 3.20 or newer, and the development files for OpenSSL 3 or newer and libsodium. GTK 4 is optional for the clipboard helper.
-
-```sh
-git clone https://github.com/ObliviousCompute/Mowsie.git
-cd Mowsie/Development
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 4
-./Mowsie.sh
-```
-
-New profiles start with **MrScuttleButtons** as a Scribe from the [public Invoke](./Relic/Invoke). Select **Relic** and press **Enter** to watch traffic. Press **Esc** to return.
+</details>
 
 <details>
-<summary>Linux packages and profiles</summary>
+<summary>Oh no! A bad Mowsie double-spent!</summary>
 
-The native build, [AppImage](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage) and [Flatpak](./Mowsie.flatpak) each keep a separate profile. Both packages are for x86-64 and run in a terminal.
+A Mowsie has **6 Sprinkles** and signs two different payments for all six from the same starting state. That’s **equivocation**. Receiving the same payment twice doesn’t count.
 
-The AppImage requires glibc 2.38 or newer. It can extract itself if FUSE is unavailable.
+The two conflicting signed payments provide a compact proof called **AntiMatter**. Neither payment wins just because it arrived first.
 
-The Flatpak uses GNOME Platform 50. Choose **Download raw file** on GitHub, then run these commands from the download folder with [Flatpak installed](https://flatpak.org/setup/):
-
-```sh
-flatpak install --user --bundle ./Mowsie.flatpak
-flatpak run com.mowsie.Mowsie
-```
+If a Relic can match the proof to a payment it accepted and recover the Salt, it reverses that payment and puts the recovered Salt in **Escrow**. It commits the corrected state locally through **Collapse**. If the evidence or Salt is missing, settlement has to wait.
 
 </details>
 
 ---
 
-## 🧭 Explore the source 🧭
-
-| To work on | Start here |
-| :--- | :--- |
-| Android screens and gestures | [RelicPanel.kt](./ObserverAPK/app/src/main/java/com/mowsie/app/RelicPanel.kt) |
-| Kotlin and C++ calls | [Relic.kt](./ObserverAPK/app/src/main/java/com/mowsie/app/Relic.kt) and [Phone.cpp](./ObserverAPK/app/src/main/cpp/Phone.cpp) |
-| Terminal layout and navigation | [Prism](./ObserverC++/Prism/) and [Lens](./ObserverC++/Lens/) |
-| Identity and saved profiles | [Inlay](./Relic/Inlay/) and [Invoke](./Relic/Inlay/Invoke/) |
-| Receiving and forwarding packets | [Focus](./Relic/Shell/Focus/) and [Refract](./Relic/Shell/Refract/) |
-| Field rules and transfers | [Horizon](./Relic/Core/Horizon/) and [Amber](./Relic/Core/Occlusions/Amber.cpp) |
-
-<details>
-<summary>Public Facets and private Scales</summary>
-
-A **Facet** tells someone what to look for. Paste one into a Worm message or attach it to a Quark. The recipient can inspect it before choosing **Etch into Prism**.
-
-| Public reference | What it identifies |
-| :--- | :--- |
-| `Mowsie:Name:Arc` | A Mowsie or Scribe |
-| `Field:Name:Arc` | A Field |
-| `Worm:Name:Arc` | A Worm, without access to its messages |
-
-Use current builds on both devices and all relaying Scribes. Older Relics reject Quarks carrying a Worm Facet. On Android, sending a Quark or choosing a Scale recipient takes effect without a second confirmation. Local acceptance does not prove delivery.
-
-</details>
-
----
-
-Ω [**`Oblivious Compute`**](https://github.com/ObliviousCompute) Ω
+🧭 [**`EXIT`**](../README.md)***...***
 
 ---
 

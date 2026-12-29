@@ -1,5 +1,7 @@
 # Mowsie Relic ∙ Android ARM64 test app
 
+[Conjurers](../README.md) · [Relic](../Relic/) · [Build the test app](#build-the-test-app)
+
 [**Mowsie**](../../README.md) runs on [**Oblivious Compute**](https://github.com/ObliviousCompute).
 The Android Observer uses the C++ Relic through JNI. It installs as **Mowsie Relic** (`com.mowsie.app.relic`),
 separate from the historical simulation (`com.mowsie.app`). Use disposable data.
@@ -159,6 +161,8 @@ Genesis offers new state when a route exists; it is not a queued broadcast.
 Upgrade all participants and Scribes together before testing Worm attachments. Older readers reject Quarks with the new type-3 Facet. The packet size is unchanged.
 
 ## Build the test app
+
+> **Use a test identity.** The Android preview is test-signed and has no app password. Uninstalling it erases local data. Your twelve recovery words restore your identity, not your history.
 
 Linux x86-64 host, Android Studio JBR, SDK platform 37.0, NDK 29.0.14206865,
 CMake 3.31.6, curl, Perl, make and a shell. From this directory set ANDROID_HOME
