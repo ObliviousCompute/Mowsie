@@ -32,6 +32,8 @@
 
 ![Desktop](./Development/Artifacts/Desktop.png)
 
+> *Speak privately. Send directly. Share freely.*
+
 <details>
 <summary>Run a Lantern</summary>
 
@@ -41,8 +43,6 @@
 4. *Lanterns can still send Salt and chat while caching and relaying traffic for others.*
 
 </details>
-
-> *Speak privately. Send directly. Share freely.*
 
 ---
 
