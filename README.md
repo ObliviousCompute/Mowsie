@@ -42,11 +42,10 @@
 
 ---
 
-&emsp;<img src="./Development/Artifacts/Mowsie.png" width="200" align="top" alt="Mowsie holding the Relic">
+&emsp;<img src="./Development/Artifacts/Mowsie.png" width="200" align="top" alt="Mowsie holding the Relic"><br>
+&emsp;&thinsp;[![DOI](https://obliviouscompute.com/Artifacts/Mowsie/DOI.svg)](https://doi.org/10.5281/zenodo.25811753)
 
 > **Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute).
-
-[![DOI](./Development/Artifacts/DOI.svg)](https://doi.org/10.5281/zenodo.25811753)
 
 ---
 
