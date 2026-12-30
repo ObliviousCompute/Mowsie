@@ -1,15 +1,7 @@
 # 🔮 Mowsie 🔮
 
-&emsp;<img src="./Development/Artifacts/Mowsie.png" width="200" align="top" alt="Mowsie holding the Relic">
-
-> **Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute).
-
----
-
-## 🤖 Mobile 🤖
-
-> **Download** [**`Mowsie.apk`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.apk)<br>
-> *Alpha* ∙ ARM64 ∙ 4.41 MiB
+[![Download Mowsie.apk for Android](./Development/Artifacts/Download-apk.svg)](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.apk)<br>
+*Alpha* ∙ ARM64 ∙ 4.41 MiB
 
 <p align="left"><a href="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif"><img src="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif" width="360" alt="BoogieMan"></a></p>
 
@@ -25,10 +17,8 @@
 
 ---
 
-## 🐧 Desktop 🐧
-
-> **Download** [**`Mowsie.AppImage`**](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage)<br>
-> *Alpha* ∙ x86‑64 ∙ 5.06 MiB
+[![Download Mowsie.AppImage for Linux](./Development/Artifacts/Download-AppImage.svg)](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage)<br>
+*Alpha* ∙ x86‑64 ∙ 5.06 MiB
 
 ![Desktop](./Development/Artifacts/Desktop.png)
 
@@ -52,4 +42,19 @@
 
 ---
 
+&emsp;<img src="./Development/Artifacts/Mowsie.png" width="200" align="top" alt="Mowsie holding the Relic">
+
+> **Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute).
+
+---
+
 [**`Apache 2.0`**](./LICENSE)`∙`[**`Notice`**](./NOTICE.md)
+
+<details>
+<summary>Icon credits</summary>
+
+The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
+
+Tux by Larry Ewing (lewing@isc.tamu.edu), created with GIMP.
+
+</details>
