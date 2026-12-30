@@ -1,9 +1,9 @@
 # 🔮 Mowsie 🔮
 
+<p align="left"><a href="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif"><img src="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif" width="360" alt="BoogieMan"></a></p>
+
 [![Download Mowsie.apk for Android](./Development/Artifacts/Download-apk.svg)](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.apk)<br>
 *Alpha* ∙ ARM64 ∙ 4.41 MiB
-
-<p align="left"><a href="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif"><img src="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif" width="360" alt="BoogieMan"></a></p>
 
 <details>
 <summary>Try it with a friend</summary>
@@ -17,12 +17,12 @@
 
 ---
 
-[![Download Mowsie.AppImage for Linux](./Development/Artifacts/Download-AppImage.svg)](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage)<br>
-*Alpha* ∙ x86‑64 ∙ 5.06 MiB
-
 ![Desktop](./Development/Artifacts/Desktop.png)
 
 > *Speak privately. Send directly. Share freely.*
+
+[![Download Mowsie.AppImage for Linux](./Development/Artifacts/Download-AppImage.svg)](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage)<br>
+*Alpha* ∙ x86‑64 ∙ 5.06 MiB
 
 <details>
 <summary>Run a Lantern</summary>
