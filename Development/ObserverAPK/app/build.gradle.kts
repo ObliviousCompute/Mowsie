@@ -8,11 +8,13 @@ val nativeWork = file(providers.environmentVariable("MOWSIE_ANDROID_BUILD")
     .orElse(System.getProperty("user.home") + "/.cache/mowsie-android").get())
 layout.buildDirectory.set(nativeWork.resolve("app"))
 
-// Copy only the public extensionless template. Never expose the repository
+// Stage only the public template and license notices. Never expose the repository
 // or a user profile as an Android asset directory.
 abstract class StagePublicInvoke : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
     abstract val template: RegularFileProperty
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val notices: ConfigurableFileCollection
     @get:OutputDirectory abstract val output: DirectoryProperty
     @TaskAction fun stage() {
         val file = template.get().asFile
@@ -23,10 +25,15 @@ abstract class StagePublicInvoke : DefaultTask() {
         val target = output.file("Invoke").get().asFile
         target.parentFile.mkdirs()
         file.copyTo(target, overwrite = true)
+        notices.files.forEach { notice ->
+            require(notice.isFile && !Files.isSymbolicLink(notice.toPath()))
+            notice.copyTo(target.resolveSibling(notice.name), overwrite = true)
+        }
     }
 }
 val stagePublicInvoke = tasks.register<StagePublicInvoke>("stagePublicInvoke") {
     template.set(rootProject.layout.projectDirectory.file("../Relic/Invoke"))
+    notices.from(rootProject.file("../../LICENSE"), rootProject.file("../../NOTICE.md"))
     output.set(layout.buildDirectory.dir("generated/publicInvoke"))
 }
 androidComponents.onVariants { variant ->
@@ -58,8 +65,8 @@ android {
         }
         minSdk = 24
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.0"
+        versionCode = 10
+        versionName = "0.0.1"
 
     }
 

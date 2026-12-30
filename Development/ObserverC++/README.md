@@ -17,18 +17,18 @@ cmake --build build --parallel 4
 New profiles start with **MrScuttleButtons** as a Scribe from the [public Invoke](../Relic/Invoke). Select **Relic** and press **Enter** to watch traffic. Press **Esc** to return.
 
 <details>
-<summary>Linux packages and profiles</summary>
+<summary>Linux AppImage and profiles</summary>
 
-The native build, [AppImage](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage) and [Flatpak](../Mowsie.flatpak) each keep a separate profile. Both packages are for x86-64 and run in a terminal.
+The [AppImage](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage) runs in a terminal on x86-64 Linux with glibc 2.38 or newer. It keeps a separate profile from the native build.
 
-The AppImage requires glibc 2.38 or newer. It can extract itself if FUSE is unavailable.
-
-The Flatpak uses GNOME Platform 50. Choose **Download raw file** on GitHub, then run these commands from the download folder with [Flatpak installed](https://flatpak.org/setup/):
+From the download folder:
 
 ```sh
-flatpak install --user --bundle ./Mowsie.flatpak
-flatpak run com.mowsie.Mowsie
+chmod +x Mowsie.AppImage
+./Mowsie.AppImage
 ```
+
+If FUSE is unavailable, run `./Mowsie.AppImage --appimage-extract-and-run`.
 
 </details>
 

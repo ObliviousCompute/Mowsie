@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+message: "If you use or build upon Mowsie, please cite this software."
+title: "Mowsie"
+type: software
+version: "0.0.1"
+date-released: "2026-12-30"
+
+authors:
+  - family-names: "Fritz"
+    given-names: "Denton Paul"
+
+abstract: >-
+  Mowsie is a pre-alpha implementation of Oblivious Compute for Android
+  and Linux. Its Kotlin and C++ interfaces share a C++ engine called the
+  Relic. Participants can create test currencies, send payments and exchange
+  private messages. Each participant evaluates transfers locally.
+
+keywords:
+  - distributed computing
+  - peer-to-peer
+  - messaging
+  - test currencies
+  - Oblivious Compute
+
+license: Apache-2.0
+repository-code: "https://github.com/ObliviousCompute/Mowsie"
+url: "https://mowsie.com/"
+references:
+  - type: software
+    title: "Oblivious Compute"
+    authors:
+      - family-names: "Fritz"
+        given-names: "Denton Paul"
+    doi: 10.5281/zenodo.22925882
