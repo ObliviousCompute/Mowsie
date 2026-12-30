@@ -1,9 +1,8 @@
 # 🔮 Mowsie 🔮
 
-***An oblivious monetary network.***
+&emsp;<img src="./Development/Artifacts/Mowsie.png" width="200" align="top" alt="Mowsie holding the Relic">
 
-&emsp;<img src="./Development/Artifacts/Mowsie.png" width="200" align="top" alt="Mowsie holding the Relic"><br>
-**Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute).
+> **Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute).
 
 ---
 
