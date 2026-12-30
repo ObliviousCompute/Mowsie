@@ -25,6 +25,7 @@ keywords:
 license: Apache-2.0
 repository-code: "https://github.com/ObliviousCompute/Mowsie"
 url: "https://mowsie.com/"
+doi: 10.5281/zenodo.25811753
 references:
   - type: software
     title: "Oblivious Compute"

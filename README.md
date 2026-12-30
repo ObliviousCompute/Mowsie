@@ -46,6 +46,8 @@
 
 > **Powered by** [**`Oblivious Compute`**](https://github.com/ObliviousCompute).
 
+[![DOI](./Development/Artifacts/DOI.svg)](https://doi.org/10.5281/zenodo.25811753)
+
 ---
 
 [**`Apache 2.0`**](./LICENSE)`∙`[**`Notice`**](./NOTICE.md)
