@@ -46,11 +46,9 @@ A Scribe can pass a Quark along. Only your own Relic decides whether to accept i
 <details>
 <summary>Oh no! A bad Mowsie double-spent!</summary>
 
-A Mowsie has **6 Sprinkles** and signs two different payments for all six from the same starting state. That’s **equivocation**. Receiving the same payment twice doesn’t count.
+Conflicting Quarks create parallel realities. When they encounter one another, they produce **AntiMatter**, a compact proof of **equivocation**.
 
-The two conflicting signed payments provide a compact proof called **AntiMatter**. Neither payment wins just because it arrived first.
-
-If a Relic can match the proof to a payment it accepted and recover the Salt, it reverses that payment and puts the recovered Salt in **Escrow**. It commits the corrected state locally through **Collapse**. If the evidence or Salt is missing, settlement has to wait.
+Matching AntiMatter allows parallel realities to **Collapse** toward a unified state. Upon successful reconciliation, the offending Mowsie is **annihilated** from that Singularity.
 
 </details>
 

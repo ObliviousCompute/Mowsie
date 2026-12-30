@@ -30,7 +30,6 @@ Thumbs.db
 
 # Built packages and local archives
 *.apk
-!/ObserverAPK/MowsieDEMO.apk
 *.aab
 *.apks
 *.zip
