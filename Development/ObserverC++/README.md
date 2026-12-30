@@ -19,16 +19,21 @@ New profiles start with **MrScuttleButtons** as a Scribe from the [public Invoke
 <details>
 <summary>Linux AppImage and profiles</summary>
 
-The [AppImage](https://obliviouscompute.com/Artifacts/Mowsie/Mowsie.AppImage) runs in a terminal on x86-64 Linux with glibc 2.38 or newer. It keeps a separate profile from the native build.
+Download the [ARM64 AppImage](https://mowsie.com/downloads/Mowsie-arm64.AppImage) for a 64-bit Raspberry Pi or the [x86-64 AppImage](https://mowsie.com/downloads/Mowsie-x86_64.AppImage) for an Intel or AMD PC. Both require glibc 2.38 or newer, run in a terminal and keep a separate profile from the native build. The ARM64 image was tested on a Raspberry Pi 4 running Debian 13 and omits the optional GTK 4 clipboard helper.
 
-From the download folder:
+From the download folder on Linux:
 
 ```sh
-chmod +x Mowsie.AppImage
-./Mowsie.AppImage
+image=
+case "$(uname -m)" in
+  aarch64|arm64) image=Mowsie-arm64.AppImage ;;
+  x86_64)        image=Mowsie-x86_64.AppImage ;;
+  *)             echo "No AppImage for this architecture" ;;
+esac
+[ -n "${image:-}" ] && chmod +x "$image" && "./$image"
 ```
 
-If FUSE is unavailable, run `./Mowsie.AppImage --appimage-extract-and-run`.
+If FUSE is unavailable, run `"./$image" --appimage-extract-and-run` instead.
 
 </details>
 
