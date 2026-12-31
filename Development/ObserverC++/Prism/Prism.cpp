@@ -652,7 +652,7 @@ namespace Mowsie {
                 payload.assign(1,static_cast<char>(Core::FacetMarker));
                 payload.append(reinterpret_cast<const char*>(object.Wire.data()),object.Wire.size());
             }
-            const Relic::LocalQuarkIntent intent{field,*owner,*PortalRecipientKey,amount,payload,false};
+            const Relic::LocalQuarkIntent intent{field,*owner,*PortalRecipientKey,amount,payload};
             const auto result=Submit(intent);
             if(result.Result!=Core::Notice::Advanced && result.Result!=Core::Notice::Collapsed){
                 Note("Transfer not admitted locally: "+result.Reason);return false;

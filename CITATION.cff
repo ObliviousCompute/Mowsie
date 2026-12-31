@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use or build upon Mowsie, please cite this software."
 title: "Mowsie"
 type: software
-version: "0.0.2"
+version: "0.0.3"
 date-released: "2026-12-30"
 
 authors:

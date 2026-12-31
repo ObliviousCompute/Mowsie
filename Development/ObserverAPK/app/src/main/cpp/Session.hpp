@@ -403,7 +403,7 @@ public:
             payload.assign(1,static_cast<char>(Core::FacetMarker));
             payload.append(reinterpret_cast<const char*>(ref->Wire.data()),ref->Wire.size());
         }else Require(text.size()<=Core::InlineTextBytes && Core::ValidUtf8(text),"Use up to 54 UTF-8 bytes.");
-        const auto outcome=local.Submit({field,me,to,static_cast<std::uint64_t>(amount),payload,false});
+        const auto outcome=local.Submit({field,me,to,static_cast<std::uint64_t>(amount),payload});
         Require(outcome.Result==Core::Notice::Advanced || outcome.Result==Core::Notice::Collapsed,
                 "Not admitted locally. Check the Field before retrying.");
         local.Flush();

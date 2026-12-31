@@ -87,10 +87,12 @@ struct Attune {
     bool KillWorm(const Core::Key& arc);
     void SyncWorm(const Core::Hash& arc);
     void SaveSingularity(const Core::Hash& field);
-    Core::Outcome Submit(const Relic::LocalQuarkIntent& intent);
+    Core::Outcome Submit(Relic::LocalQuarkIntent intent);
     using Time=Relic::Prism::Time;
     void ServiceInterests(Time now=Relic::Prism::Clock::now());
 private:
+    void ReannounceInvitations();
+    std::optional<std::pair<Core::Hash,Core::Hash>> InvitationCursor;
     void Recover(const ViewEvents& view);
     void Deliver(const ViewEvents& view, const EvidenceEvent& observed, const Origin& from, std::size_t size);
     Time NextSnapshot=Time::min(),NextMemorySweep=Time::min();

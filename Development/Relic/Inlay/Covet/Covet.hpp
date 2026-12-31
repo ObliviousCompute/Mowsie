@@ -49,7 +49,7 @@ struct LocalQuarkIntent {
     Core::Key Sender{},Recipient{};
     std::uint64_t Salt=0;
     std::string Text;
-    bool Invite=false;
+    bool Invite=false; // Force a Gluon; Submit also invites unsigned recipients.
 };
 // One coherent personal view of a realized Field, never a mutable Core reference.
 struct PersonalCell {

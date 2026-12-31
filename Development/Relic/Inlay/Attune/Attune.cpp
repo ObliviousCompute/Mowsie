@@ -261,6 +261,31 @@ void Attune::Deliver(const ViewEvents& view, const EvidenceEvent& observed, cons
     if (view.Note) view.Note("Field observed: " + Geometry.Describe(address).Name + " (no transfer)");
 }
 
+// A Scribe may have restarted between Genesis and a payment. Reproject
+// existing signed invitations, never submit or sign a second expenditure.
+// Rotate through the ordered maps so one busy Field cannot starve the rest.
+void Attune::ReannounceInvitations(){
+    if(!Udp)return;
+    const auto& fields=Geometry.Core.Fields();
+    auto position=InvitationCursor?fields.lower_bound(InvitationCursor->first):fields.begin();
+    unsigned remaining=8;
+    for(;position!=fields.end();++position){
+        const auto& [field,entry]=*position;
+        if(Geometry.Blocked(field) || Geometry.Core.AwaitingReplacement(field))continue;
+        const auto& state=entry.Current;
+        auto it=InvitationCursor && field==InvitationCursor->first
+            ? state.Invitations.upper_bound(InvitationCursor->second) : state.Invitations.begin();
+        for(;it!=state.Invitations.end();++it){
+            const auto& [child,q]=*it;
+            if(!Custody.OwnsKey(q.Sender) || state.Frozen(q.Sender) || state.Frozen(q.Recipient) ||
+               Geometry.Blocked(q.Sender) || Geometry.Blocked(q.Recipient))continue;
+            Udp->Obscure(Core::Packet::QuarkPacket(q));
+            if(--remaining==0){InvitationCursor=std::pair{field,child};return;}
+        }
+    }
+    InvitationCursor.reset();
+}
+
 void Attune::Service(Time now,const ViewEvents& view){
     if(now>=Geometry.DirectoryDue)Geometry.DirectoryDue=Recite()?Time::max():now+DirectoryWindow;
     // Flux 3 starts at the first unsaved observation. No periodic writes while idle.
@@ -279,6 +304,7 @@ void Attune::Service(Time now,const ViewEvents& view){
     if(Udp && Hex::Due(NextHeartbeat,now,Prism::Reachability)){
         try{
             Udp->Announce();
+            ReannounceInvitations();
             for(const auto& [arc,f]:Geometry.Facets){
                 if(f.Flag==Mode::Blocked || Geometry.HasWorm(arc))continue;
                 if((f.Kind==FacetKind::Worm && f.Flag==Mode::Retained) || now<f.EtchedUntil)
@@ -310,10 +336,19 @@ void Attune::RefreshHeartbeat(bool announce){
     else Geometry.SetSelfHeartbeat(Geometry.Pulse(*arc));
 }
 
-Core::Outcome Attune::Submit(const Relic::LocalQuarkIntent& intent){
+Core::Outcome Attune::Submit(Relic::LocalQuarkIntent intent){
     if(Geometry.Blocked(intent.Field) || Geometry.Blocked(intent.Recipient))return {Core::Notice::Irrelevant,{}, {},"Inactive Facet"};
     if(Geometry.Core.AwaitingReplacement(intent.Field) && Geometry.Facets.at(intent.Field).Type.Purge)throw Core::Fault(Core::ErrorKind::Continuum,"Field acquisition pending");
-    if(Geometry.Core.Fields().at(intent.Field).Current.Frozen(intent.Recipient))throw Core::Fault(Core::ErrorKind::Continuum,"recipient frozen after equivocation");
+    const auto& state=Geometry.Core.Fields().at(intent.Field).Current;
+    if(state.Frozen(intent.Recipient))throw Core::Fault(Core::ErrorKind::Continuum,"recipient frozen after equivocation");
+    // An unsigned balance cannot establish a first spend after its funding
+    // receipt rotates away. Reserve each credit until the recipient has a
+    // signed frontier. A pending Gluon is not itself an acceptance.
+    if(!state.Latest(intent.Recipient) && !state.IsBirthState(intent.Recipient))
+        intent.Invite=true;
+    // The canonical Gluon uses the Tail. Never discard a memo or sign first.
+    if(intent.Invite && !intent.Text.empty())
+        throw std::invalid_argument("Not sent. Leave the message blank until the recipient joins this Field.");
     const auto bytes=Core::Packet::QuarkPacket(Custody.Advance(intent,Geometry.Personal(intent.Field,intent.Sender))).Encode();
     auto event=Geometry.CollectEconomic(WireFocus,bytes);
     if(!event.EconomicOutcome)throw std::runtime_error(event.Reason.empty()?"local evidence refused":event.Reason);

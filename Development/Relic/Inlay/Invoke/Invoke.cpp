@@ -43,7 +43,12 @@ void Attune::Bootstrap(const std::filesystem::path& seed){
         Geometry.Bootstrap.clear();
         for (const auto& [key,origin]:routes) Geometry.Bootstrap.push_back(origin);
     }
-    if(Udp){Udp->Announce();NextHeartbeat=Prism::Clock::now()+Prism::Reachability;Udp->Request(Interests());}
+    if(Udp){
+        Udp->Announce();
+        NextHeartbeat=Prism::Clock::now()+Prism::Reachability;
+        Udp->Request(Interests());
+        ReannounceInvitations();
+    }
 }
 bool Attune::Recite() const {
     if(!Portable() && DexFile.empty())return true;

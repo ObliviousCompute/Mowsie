@@ -1428,7 +1428,18 @@ class RelicPanel : AppCompatActivity() {
                 }
             }
         }
+        // Keep Paste in its usual position. An invitation has no memo, so
+        // it also needs a visible send action on keyboards without Send.
+        val blankSend=payment?.let { selected ->
+            plus().apply {
+                send=true
+                hit("Send Quark: "+group(selected.units)+" "+row.currency+" to "+selected.recipient.name){
+                    if(d.body.isEmpty() && attachment==null)submit()
+                }
+            }
+        }
         fun preview(value:String){
+            blankSend?.visibility=if(value.isEmpty())View.VISIBLE else View.GONE
             val ref=feedReference(value)
             action.send=value.isNotEmpty()
             action.contentDescription=when{
@@ -1469,6 +1480,7 @@ class RelicPanel : AppCompatActivity() {
         dock.put(strip().apply{
             background=pane(0xe713253e.toInt())
             gravity=Gravity.BOTTOM
+            if(blankSend!=null)put(blankSend,iconSlot,dp(50))
             flex(slot)
             put(action,iconSlot,dp(50))
         },gap=if(worm)0 else 6)

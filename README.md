@@ -3,14 +3,14 @@
 <p align="left"><a href="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif"><img src="https://obliviouscompute.com/Artifacts/Mowsie/Mobile.gif" width="360" alt="BoogieMan"></a></p>
 
 [![Download APK · ARM64 for Android](./Development/Artifacts/Download-apk.svg)](https://mowsie.com/downloads/Mowsie-arm64.apk)<br>
-*Pre-alpha 0.0.2* ∙ 4.41 MiB
+*Pre-alpha 0.0.3* ∙ 4.41 MiB
 
 <details>
 <summary>Try it with a friend</summary>
 
 1. **Meet.** Tap the square at the top left to show your QR code. On the other phone, tap **+**, scan the code and choose **Etch into Prism**. Now swap roles.
 2. **Make a currency.** Open **Quarks → Genesis**. Name your Field and your currency, then create up to **4 billion** units.
-3. **Exchange Salt.** Open your Field and choose your friend. Try sending half your balance. Tap the arrow to send immediately. Encourage your friend to pass half along.
+3. **Exchange Salt.** Open your Field and choose your friend. Enter an amount, leave the message blank for the first payment, and tap the send arrow. The Field reserves those units until your friend joins. Their app accepts automatically when it receives the Field. Once they join, you can include a message or a shared Facet.
 4. **Start a private chat.** Open **Worms → Spawn** and name your channel. Tap **+** beside it and choose your friend. This immediately sends a **Scale**, granting access to the rolling **Worm Head**.
 
 </details>
@@ -22,10 +22,10 @@
 > *Speak privately. Send directly. Share freely.*
 
 [![Download AppImage · ARM64 for Linux](./Development/Artifacts/Download-AppImage-arm64.svg)](https://mowsie.com/downloads/Mowsie-arm64.AppImage)<br>
-*Pre-alpha 0.0.2* ∙ 4.73 MiB
+*Pre-alpha 0.0.3* ∙ 4.73 MiB
 
 [![Download AppImage · x86-64 for Linux](./Development/Artifacts/Download-AppImage.svg)](https://mowsie.com/downloads/Mowsie-x86_64.AppImage)<br>
-*Pre-alpha 0.0.2* ∙ 5.06 MiB
+*Pre-alpha 0.0.3* ∙ 5.06 MiB
 
 <details>
 <summary>Run a Lantern</summary>
