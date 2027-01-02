@@ -4,6 +4,7 @@ package com.mowsie.app
 internal object TextBudget {
     const val NAME=16
     const val QUARK=54
+    const val GLUON=QUARK-1
     const val WORM=512
     const val REFERENCE=7+NAME+1+64 // Mowsie:Name:Arc
 

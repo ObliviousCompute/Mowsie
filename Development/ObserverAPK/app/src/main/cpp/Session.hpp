@@ -20,8 +20,8 @@ inline void Require(bool ok,const char* message) {
     if (!ok) throw std::invalid_argument(message);
 }
 inline void Name(const std::string& value) {
-    Require(Core::ValidPublicName(value) && value.find(':')==value.npos,
-            "Use 1 to 16 UTF-8 bytes without colons or control characters.");
+    Require(Core::ValidPublicName(value),
+            "Use 1 to 16 UTF-8 bytes without control characters.");
 }
 inline Core::Key Key(std::string_view hex) {
     auto bytes=FromHex(hex);
@@ -97,7 +97,7 @@ public:
             Crumb::Create(path,secret.bytes,std::nullopt);
         } else {
             CheckInvokePath(path,false);
-            Require(Crumb::Passwordless(path),"This test app cannot open a protected profile.");
+            Require(Crumb::Passwordless(path),"Protected profile. Use its original app.");
             secret.bytes=Crumb::Unlock(path,"");
         }
         local.Custody.LoadCrumb(secret.bytes);
@@ -392,6 +392,9 @@ public:
         p.ScaleNotice(id,me);
         local.Flush();
     }
+    std::size_t MemoLimit(const Core::Key& field,const Core::Key& to) const {
+        return local.NeedsGluon(field,to)?Core::GluonTextBytes:Core::InlineTextBytes;
+    }
     void Send(const Core::Key& field,const Core::Key& to,std::int64_t amount,const std::string& text){
         Recipient(to);
         auto& p=local.Geometry;
@@ -408,7 +411,13 @@ public:
                 "Not admitted locally. Check the Field before retrying.");
         local.Flush();
     }
-    std::string Render(const Prism::Tail& tail) const {
+    // Direction belongs to this profile, never to the apparent author of a
+    // message. No movement for self, zero or other observers' transfers.
+    int Direction(const Core::Quark& q) const {
+        if(!q.Salt || q.Sender==q.Recipient)return 0;
+        return q.Recipient==me?1:q.Sender==me?-1:0;
+    }
+    std::string Render(const Prism::Tail& tail,bool signedAmount=false) const {
         if(const auto* msg=std::get_if<WormMessage>(&tail.Evidence)){
             if(msg->Kind==WormKind::Text)return {msg->Payload.begin(),msg->Payload.end()};
             if(msg->Kind==WormKind::Scale)return "Scale";
@@ -421,14 +430,18 @@ public:
             // Format only the displayed quantity, never the unit, memo or signed JNI units.
             auto amount=std::to_string(q->Salt);
             for(auto end=amount.size();end>3;end-=3)amount.insert(end-3,1,',');
+            if(signedAmount){
+                const int direction=Direction(*q);
+                if(direction)amount.insert(0,direction>0?"+":"−");
+            }
             return amount+" "+unit+(text.empty()?"":" · "+text);
         }
         return "AntiMatter";
     }
     // Keep the original message kind across JNI. An old text Tail that
     // happens to resemble a reference is never a typed incoming Facet.
-    void Append(std::vector<std::string>& out,const Prism::Tail& tail,bool typed) const {
-        out.push_back(Render(tail));
+    void Append(std::vector<std::string>& out,const Prism::Tail& tail,bool typed,bool signedAmount=false) const {
+        out.push_back(Render(tail,signedAmount));
         if(typed){
             const auto* m=std::get_if<WormMessage>(&tail.Evidence);
             if(m)out.emplace_back(m->Kind==WormKind::Facet?"Facet":m->Kind==WormKind::Scale?"Scale":"");
@@ -460,10 +473,9 @@ public:
                 // JNI Feed: Arc, sender hint, signed units, original body, kind.
                 // Never infer an amount from a memo or the current balance.
                 std::string units;
-                if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence);
-                   q && q->Salt && q->Sender!=q->Recipient){
-                    if(q->Recipient==me)units=std::to_string(q->Salt);
-                    else if(q->Sender==me)units="-"+std::to_string(q->Salt);
+                if(const auto* q=std::get_if<Core::Quark>(&tail.Evidence)){
+                    const int direction=Direction(*q);
+                    if(direction)units=(direction<0?"-":"")+std::to_string(q->Salt);
                 }
                 out.push_back(std::move(units));
             }
@@ -532,7 +544,9 @@ public:
                 out.push_back(author?Core::Hex(*author):"");
                 out.push_back(std::move(name));
             }
-            Append(out,tail,typed);
+            // Keep the four-column history tuple. Unlike Feed, history
+            // presents the signed amount directly in its display column.
+            Append(out,tail,typed,/*signedAmount=*/typed);
         }
         return out;
     }

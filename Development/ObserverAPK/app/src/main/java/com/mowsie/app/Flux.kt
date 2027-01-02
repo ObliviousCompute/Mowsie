@@ -1,8 +1,12 @@
 package com.mowsie.app
 
 /** The ordinals are stored in the local [Glass] section. Do not reorder. */
-internal enum class Flux(val covered:Int, val exposed:Int, val moving:Boolean) {
-    Off(0,0,false), Low(15,30,false), Normal(15,30,true), High(30,60,true)
+internal enum class Flux(val covered:Int, val exposed:Int, val moving:Boolean,
+                         private val transmission:Float) {
+    Off(0,0,false,0f), Low(15,30,false,.36f), Normal(15,30,true,1f), High(30,60,true,1.45f);
+
+    // Scale the light coming through, not the lettering or relief above it.
+    fun glassAlpha(normal:Int)=255-((255-normal)*transmission+.5f).toInt().coerceIn(0,255)
 }
 
 /** Local display clock. Session.Lights supplies a bitset, never packets or identities.
@@ -54,8 +58,8 @@ internal class PrismClock {
 
     /** Target the selected rate on top of vsync; never catch up by drawing
      * extra frames when the device cannot meet it. */
-    fun frameDue(nanos:Long,exposed:Boolean):Boolean{
-        if(!running() || nanos+1_000_000L<nextFrame)return false
+    fun frameDue(nanos:Long,exposed:Boolean,tabActive:Boolean=false):Boolean{
+        if(level==Flux.Off || (!running() && !tabActive) || nanos+1_000_000L<nextFrame)return false
         val fps=if(exposed)level.exposed else level.covered
         val period=1_000_000_000L/fps
         nextFrame=(if(nextFrame==0L || nanos-nextFrame>=period)nanos else nextFrame)+period

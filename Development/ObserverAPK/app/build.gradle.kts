@@ -65,8 +65,8 @@ android {
         }
         minSdk = 24
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.0.3"
+        versionCode = 13
+        versionName = "0.0.4"
 
     }
 
@@ -85,6 +85,12 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             isDebuggable = false
             optimization.enable = true
+        }
+        // Disposable LAN profile alongside, never over, the regular app.
+        create("lan") {
+            initWith(getByName("preview"))
+            applicationIdSuffix = ".lan"
+            matchingFallbacks += listOf("preview", "release")
         }
     }
     compileOptions {

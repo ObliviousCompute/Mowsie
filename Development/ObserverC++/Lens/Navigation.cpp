@@ -57,8 +57,6 @@ namespace Mowsie {
             if(Tab==0){
                 if(TraceOpen){MatrixLeave();TraceOpen=false;return;}
                 TraceOpen=true;MatrixLeave();
-                FieldMatrixLog.clear();
-                NextTraceReport=Time::min();
             }
             return;
         }

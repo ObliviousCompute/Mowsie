@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.*
 import android.os.Build
 import android.view.*
@@ -28,14 +29,22 @@ internal class PrismGlass(context:Context) : View(context), Choreographer.FrameC
     private val veil=Paint()
     private val light=PrismLight(resources)
     private val clock=PrismClock()
+    val tabs=TabLight(this){schedule()}
     private val vsync=Choreographer.getInstance()
     private var frameTime=0L
     private var requested=false
     private var foreground=false
     private var motion=true
-    private var paneTop=0
+    private var workspaceTop=0
+    private val safe=Rect()
+    private val paneTop get()=safe.top+workspaceTop
+    fun safeArea(left:Int,top:Int,right:Int,bottom:Int){
+        if(safe.left==left && safe.top==top && safe.right==right && safe.bottom==bottom)return
+        safe.set(left,top,right,bottom)
+        invalidate()
+    }
     private var controls=0
-    var code:PublicCode?=null
+    var code:View?=null
         private set
     private val location=IntArray(2)
     private val tile=Rect()
@@ -43,13 +52,14 @@ internal class PrismGlass(context:Context) : View(context), Choreographer.FrameC
     private var clear=false
     private var preview=false
     private var docked=false
-    // Reserve the three fixed action rows even when the list replaces them.
-    // The QR name + Arc need 32dp more clearance below than the title above.
-    private val reserve=context.dp(6)+3*context.dp(49)+2*context.dp(9)+context.dp(11)+context.dp(32)
+    // The public QR and the camera share the same measured projection.
+    private val reserve=context.dp(120)
+    val allowsMotion get()=motion && foreground && choice!=Flux.Off
     private val compact=context.dp(200)
     val artHeight:Int get(){
-        val room=(height-paneTop-margin).coerceAtLeast(0)
-        return (room-reserve).coerceAtLeast(minOf(room,compact))
+        val room=(height-safe.bottom-paneTop-margin).coerceAtLeast(0)
+        val spare=if(clear || docked)controls else reserve
+        return (room-spare).coerceAtLeast(minOf(room,compact))
     }
     private val margin=context.dp(10)
     private var tint=Color.rgb(137,231,218)
@@ -58,8 +68,8 @@ internal class PrismGlass(context:Context) : View(context), Choreographer.FrameC
     init { importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
 
     fun belowHeader(top:Int){
-        if(paneTop==top)return
-        paneTop=top
+        if(workspaceTop==top)return
+        workspaceTop=top
         invalidate()
     }
     fun aboveControls(size:Int){
@@ -81,7 +91,7 @@ internal class PrismGlass(context:Context) : View(context), Choreographer.FrameC
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
         if(w>0 && h>0)gradients(w,h)
     }
-    fun project(view:PublicCode?){
+    fun project(view:View?){
         code=view
         invalidate()
     }
@@ -105,23 +115,23 @@ internal class PrismGlass(context:Context) : View(context), Choreographer.FrameC
     override fun onDraw(c:Canvas){
         c.drawPaint(sky)
         c.drawPaint(veil)
-        val mark=c.save()
-        c.translate(0f,paneTop.toFloat())
-        val available=height-paneTop-margin-(if(docked)controls else 0)
-        c.clipRect(margin,0,width-margin,available)
-        light.draw(c,clock,frameTime,width,available,clear,artHeight,projectedTile(),shielded)
-        c.restoreToCount(mark)
+        light.draw(c,clock,frameTime,width,height,clear,artHeight,projectedTile(),shielded,paneTop,safe)
     }
     private fun schedule(){
-        val animate=foreground && isAttachedToWindow && windowVisibility==VISIBLE && clock.running()
+        val visible=foreground && isAttachedToWindow && windowVisibility==VISIBLE
+        tabs.configure(visible,clock.level)
+        val animate=visible && (clock.running() || tabs.active)
         if(animate==requested)return
         requested=animate
         if(animate)vsync.postFrameCallback(this) else vsync.removeFrameCallback(this)
     }
     override fun doFrame(nanos:Long){
         requested=false
-        if(!foreground || !isAttachedToWindow || windowVisibility!=VISIBLE || !clock.running())return
-        if(clock.frameDue(nanos,clear)){
+        if(!foreground || !isAttachedToWindow || windowVisibility!=VISIBLE || (!clock.running() && !tabs.active))return
+        // The single bouncing ray follows display vsync, not the 15 Hz
+        // covered Prism. TabLight budgets the slower waves independently.
+        if(tabs.active)tabs.frame(nanos)
+        if(clock.frameDue(nanos,clear,tabs.active) && clock.running()){
             frameTime=nanos
             clock.sample(nanos,light.routeCount)
             invalidate()
@@ -153,7 +163,9 @@ internal class PrismGlass(context:Context) : View(context), Choreographer.FrameC
     fun active(visible:Boolean){
         foreground=visible
         if(!visible)clock.clear()
-        motion=Build.VERSION.SDK_INT<26 || ValueAnimator.areAnimatorsEnabled()
+        if(visible)motion=if(Build.VERSION.SDK_INT>=26)ValueAnimator.areAnimatorsEnabled()
+            else android.provider.Settings.Global.getFloat(context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f
         refresh()
     }
     override fun onWindowVisibilityChanged(visibility:Int){
@@ -189,19 +201,16 @@ internal fun FrameLayout.partDoors() {
 }
 
 /** The single finder mark is a control, not a tiny scannable code. */
-internal class FacetButton(context: Context, ink: Int, private val filled: Boolean,
-                           private val actionMark:Boolean=false) : View(context) {
-    var ink=ink
-        set(value){field=value;invalidate()}
-    var send=false
-        set(value){field=value;invalidate()}
-    var refresh=false
-        set(value){field=value;invalidate()}
-    var minus=false
-        set(value){field=value;invalidate()}
+internal class FacetButton(context: Context, private var ink: Int, private val filled: Boolean,
+                           private val large:Boolean=false,private val send:Boolean=false,
+                           private val minus:Boolean=false) : View(context) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    fun tint(color:Int){
+        ink=color
+        invalidate()
+    }
     override fun onDraw(canvas: Canvas) {
-        val s = context.dp(26)/10f
+        val s = (if(large)minOf(width,height)*.58f else context.dp(26).toFloat())/10f
         canvas.save()
         canvas.translate((width-10*s)/2,(height-10*s)/2)
         canvas.scale(s,s)
@@ -209,25 +218,16 @@ internal class FacetButton(context: Context, ink: Int, private val filled: Boole
         p.style=Paint.Style.STROKE
         p.strokeWidth=.83f
         canvas.drawRoundRect(.5f,.5f,9.5f,9.5f,2.3f,2.3f,p)
-        if(refresh){
-            p.strokeCap=Paint.Cap.ROUND
-            p.strokeJoin=Paint.Join.ROUND
-            p.strokeWidth=1f
-            canvas.drawArc(2.55f,2.55f,7.45f,7.45f,26f,282f,false,p)
-            canvas.drawPath(Path().apply {
-                moveTo(6.85f,1.92f);lineTo(6.85f,3.78f);lineTo(4.98f,3.78f)
-            },p)
-        }else if(send){
+        if(send){
             p.style=Paint.Style.FILL
             p.pathEffect=CornerPathEffect(.32f)
             canvas.drawPath(Path().apply {
                 moveTo(2.22f,2.26f);lineTo(8.2f,5f);lineTo(2.22f,7.74f);lineTo(3.26f,5f);close()
             },p)
             p.pathEffect=null
-        }else if(actionMark){
+        }else if(minus){
             p.style=Paint.Style.FILL
             canvas.drawRoundRect(2.15f,4.12f,7.85f,5.88f,.46f,.46f,p)
-            if(!minus)canvas.drawRoundRect(4.12f,2.15f,5.88f,7.85f,.46f,.46f,p)
         }else{
             p.style=if(filled)Paint.Style.FILL else Paint.Style.STROKE
             p.strokeWidth=.64f
@@ -241,49 +241,80 @@ internal class FacetButton(context: Context, ink: Int, private val filled: Boole
 // One per open Prism. A black or white RGB value cannot carry the last hue.
 internal class PrismHue(var degrees: Float = 180f)
 
-/** A tap copies. A drag covers the full color wheel and black-to-white range. */
-internal fun View.colorGesture(hue: PrismHue, initial: () -> Int, change: (Int,Boolean) -> Unit) {
-    val slop=ViewConfiguration.get(context).scaledTouchSlop
-    var x=0f; var y=0f; var base=0; var drag=false; var value=0
+/** Delay the single copy until a second tap is ruled out. Before a hold
+ * the ScrollView may intercept a swipe; after the latch even a slow drag works. */
+internal fun View.colorGesture(hue:PrismHue,initial:()->Int,share:()->Unit,change:(Int,Boolean)->Unit) {
+    val config=ViewConfiguration.get(context)
+    val timeout=ViewConfiguration.getDoubleTapTimeout().toLong()
+    var x=0f;var y=0f;var lastX=0f;var lastY=0f
+    var held=false;var dragged=false;var canceled=false;var second=false;var pending=false
+    var base=0;var value=0
+    var startHue=0f;var startLight=0f
     val hsl=FloatArray(3)
-    var startHue=0f; var startLight=0f
-    setOnTouchListener { view, event ->
-        when(event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                view.parent?.requestDisallowInterceptTouchEvent(true)
-                x=event.rawX; y=event.rawY; base=initial(); drag=false; value=base
+    val copy=Runnable {
+        pending=false
+        if(isAttachedToWindow && isShown && hasWindowFocus())performClick()
+    }
+    val hold=Runnable {
+        if(!canceled && isPressed && isAttachedToWindow){
+            held=true
+            parent?.requestDisallowInterceptTouchEvent(true)
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
+    fun finish(){
+        removeCallbacks(hold)
+        isPressed=false
+        parent?.requestDisallowInterceptTouchEvent(false)
+    }
+    addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
+        override fun onViewAttachedToWindow(v:View)=Unit
+        override fun onViewDetachedFromWindow(v:View){removeCallbacks(copy);removeCallbacks(hold)}
+    })
+    setOnTouchListener { view,e->
+        when(e.actionMasked){
+            MotionEvent.ACTION_DOWN->{
+                x=e.rawX;y=e.rawY
+                val dx=x-lastX;val dy=y-lastY
+                val span=config.scaledDoubleTapSlop
+                second=pending && dx*dx+dy*dy<=span*span
+                if(pending){
+                    removeCallbacks(copy);pending=false
+                    if(!second)view.performClick()
+                }
+                held=false;dragged=false;canceled=false;isPressed=true
+                base=initial();value=base
                 ColorUtils.colorToHSL(base,hsl)
                 startHue=if(hsl[1]==0f)hue.degrees else hsl[0]
                 startLight=hsl[2]
-                view.isPressed=true
+                postDelayed(hold,ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_MOVE -> {
-                val dx=event.rawX-x; val dy=event.rawY-y
-                if(!drag && dx*dx+dy*dy > slop*slop) {
-                    drag=true
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                }
-                if(drag) {
-                    val angle=startHue+dx*360f/view.width.coerceAtLeast(1)
+            MotionEvent.ACTION_MOVE->if(!canceled){
+                val dx=e.rawX-x;val dy=e.rawY-y
+                if(!held && dx*dx+dy*dy>config.scaledTouchSlop*config.scaledTouchSlop){
+                    canceled=true;finish()
+                }else if(held && (dragged || dx*dx+dy*dy>=1f)){
+                    dragged=true
+                    val angle=startHue+dx*360f/width.coerceAtLeast(1)
                     hsl[0]=((angle%360f)+360f)%360f
                     hsl[1]=1f
-                    hsl[2]=(startLight-dy/view.height.coerceAtLeast(1)).coerceIn(0f,1f)
+                    hsl[2]=(startLight-dy/height.coerceAtLeast(1)).coerceIn(0f,1f)
                     value=ColorUtils.HSLToColor(hsl)
                     change(value,false)
                 }
             }
-            MotionEvent.ACTION_UP -> {
-                view.isPressed=false
-                view.parent?.requestDisallowInterceptTouchEvent(false)
-                if (drag) {
-                    hue.degrees=hsl[0]
-                    change(value,true)
-                } else view.performClick()
+            MotionEvent.ACTION_UP->{
+                finish()
+                if(!canceled)when {
+                    dragged->{hue.degrees=hsl[0];change(value,true)}
+                    held->Unit
+                    second->share()
+                    else->{pending=true;lastX=x;lastY=y;postDelayed(copy,timeout)}
+                }
             }
-            MotionEvent.ACTION_CANCEL -> {
-                view.isPressed=false
-                view.parent?.requestDisallowInterceptTouchEvent(false)
-                if(drag)change(base,false)
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL->{
+                if(!canceled && dragged)change(base,false)
+                canceled=true;finish()
             }
         }
         true
@@ -316,7 +347,7 @@ internal class PublicCode(context: Context, val payload: String, tint: Int) : Vi
         c.drawRoundRect(0f,0f,side.toFloat(),side.toFloat(),r,r,brush)
         paint(c,side)
     }
-    fun copyImage() {
+    private fun imageUri(): android.net.Uri {
         val side=cells.width*16
         val bitmap=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888)
         try {
@@ -325,11 +356,24 @@ internal class PublicCode(context: Context, val payload: String, tint: Int) : Vi
             val file=File(dir,"public-${System.nanoTime()}.png")
             file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it)) }
             val uri=FileProvider.getUriForFile(context,context.packageName+".qrfiles",file)
-            val clip=ClipData("Public QR",arrayOf("image/png","text/plain"),
-                ClipData.Item(payload,null,uri))
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
             dir.listFiles()?.filter { it.name.startsWith("public-") && it!=file }
                 ?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
+            return uri
         } finally { bitmap.recycle() }
+    }
+    fun copyImage() {
+        val clip=ClipData("Public QR",arrayOf("image/png","text/plain"),
+            ClipData.Item(payload,null,imageUri()))
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    }
+    fun shareImage() {
+        val uri=imageUri()
+        val send=Intent(Intent.ACTION_SEND).apply {
+            type="image/png"
+            putExtra(Intent.EXTRA_STREAM,uri)
+            clipData=ClipData.newRawUri("Public QR",uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send,null))
     }
 }

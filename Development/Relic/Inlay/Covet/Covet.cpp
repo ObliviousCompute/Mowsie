@@ -393,8 +393,8 @@ Quark Covet::SignQuark(Hash field,Key signer,Key recipient,std::uint64_t salt,
     return Authorize(Quark::Prepare(field,signer,recipient,salt,parent,text,base,cusp),Require(field,signer));
 }
 Quark Covet::SignInvite(Hash field,Key signer,Key recipient,std::uint64_t salt,
-                              const Hash& parent,std::uint32_t base,std::uint16_t cusp) const {
-    return Authorize(Quark::PrepareInvite(field,signer,recipient,salt,parent,base,cusp),Require(field,signer));
+                              const Hash& parent,std::uint32_t base,std::uint16_t cusp,std::string_view memo) const {
+    return Authorize(Quark::PrepareInvite(field,signer,recipient,salt,parent,base,cusp,memo),Require(field,signer));
 }
 Quark Covet::SignPrime(Hash field,Key signer,const Hash& fundingChild,
                               const Signature& fundingSignature,std::uint32_t base,std::uint16_t cusp) const {
@@ -436,13 +436,12 @@ Quark Covet::Advance(const LocalQuarkIntent& intent,const PersonalCell& cell){
     if(cell.Frozen)throw Fault(ErrorKind::Continuum,"sender frozen after equivocation");
     const auto* latest=cell.Latest();
     if(!latest && !cell.Birth)throw Fault(ErrorKind::Continuum,"first signed Quark requires admitted Prime");
-    if(intent.Invite && !intent.Text.empty())throw Fault(ErrorKind::Invalid,"Gluon invitation does not carry text");
     if(latest && latest->Cusp==UINT16_MAX)throw Fault(ErrorKind::Overflow,"Cusp exhausted");
     if(intent.Salt>cell.Salt())throw Fault(ErrorKind::InsufficientSalt,"not enough Salt");
     const auto parent=latest?latest->Child:PrimeChild(intent.Field,intent.Sender);
     const auto cusp=static_cast<std::uint16_t>(latest?latest->Cusp+1:1);
     const auto base=static_cast<std::uint32_t>(intent.Sender==intent.Recipient?cell.Salt():cell.Salt()-intent.Salt);
-    return Retain(intent.Invite?SignInvite(intent.Field,intent.Sender,intent.Recipient,intent.Salt,parent,base,cusp):
+    return Retain(intent.Invite?SignInvite(intent.Field,intent.Sender,intent.Recipient,intent.Salt,parent,base,cusp,intent.Text):
         SignQuark(intent.Field,intent.Sender,intent.Recipient,intent.Salt,parent,intent.Text,base,cusp));
 }
 std::optional<Quark> Covet::Excite(Hash field,Key signer,const PersonalCell& cell){

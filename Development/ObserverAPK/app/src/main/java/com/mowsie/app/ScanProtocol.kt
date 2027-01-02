@@ -21,8 +21,11 @@ internal object ScanProtocol {
             catch(_:java.nio.charset.CharacterCodingException){return null}
         val Text = Relic.canonical(bytes).decodeToString()
         if (Text.isEmpty()) return null
-        val (Kind, Name, Arc) = Text.split(':', limit = 3)
-        if(Name.isBlank())return null
-        return ScanIdentity(Kind, Name, Arc, Text)
+        val first=Text.indexOf(':')
+        val last=Text.lastIndexOf(':')
+        if(first<=0 || last<=first)return null
+        val name=Text.substring(first+1,last)
+        if(name.isBlank())return null
+        return ScanIdentity(Text.substring(0,first),name,Text.substring(last+1),Text)
     }
 }

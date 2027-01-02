@@ -81,7 +81,8 @@ internal class PrismLight(private val resources:Resources) {
         Route(4,3),Route(0,2),Route(3,2),Route(4,1),Route(2,4),Route(1,3))
     val routeCount get()=routes.size
 
-    private var halfWidth=0f
+    private var leftEdge=0f
+    private var rightEdge=0f
     private var top=0f
     private var bottom=0f
     private var rotation=0f
@@ -89,9 +90,10 @@ internal class PrismLight(private val resources:Resources) {
         val px=ray.a.radius*cos(ray.a.angle+rotation)
         val py=ray.a.radius*sin(ray.a.angle+rotation)
         val x=cos(ray.angle+rotation);val y=sin(ray.angle+rotation)
-        val dx=if(abs(x)<.0001f)Float.MAX_VALUE else ((if(x>0)halfWidth else -halfWidth)-px)/x
+        val dx=if(abs(x)<.0001f)Float.MAX_VALUE else ((if(x>0)rightEdge else leftEdge)-px)/x
         val dy=if(abs(y)<.0001f)Float.MAX_VALUE else ((if(y>0)bottom else top)-py)/y
-        return min(dx,dy)+2f
+        // Carry the bright tip a sprite half-width beyond the actual screen.
+        return min(dx,dy)+32f
     }
     private fun smooth(value:Float):Float {
         val t=value.coerceIn(0f,1f)
@@ -162,20 +164,22 @@ internal class PrismLight(private val resources:Resources) {
     /** No offscreen layer, ray tracing, or runtime blur. The sky, header and
      * controls are separate from this canvas and never move with the glass. */
     fun draw(c:Canvas,clock:PrismClock,now:Long,w:Int,h:Int,clear:Boolean,artHeight:Int,
-             code:Rect?,shielded:Boolean){
-        if(w<=0 || h<=0)return
+             code:Rect?,shielded:Boolean,paneTop:Int,safe:Rect){
+        val areaWidth=w-safe.left-safe.right
+        if(areaWidth<=0 || h<=0 || artHeight<=0)return
         val moving=clock.level.moving
         val tick=(now%(PrismClock.TICK*200)).toDouble()/PrismClock.TICK
         val tilt=if(moving)(-16*cos(PI*tick/100)).toFloat() else 0f
         val turn=if(moving)(3.6*tick).toFloat() else 0f
-        // Changing panes may clip the rays, but never resizes the crystal.
-        // On a scrolling or unusually tall Facet, follow its measured center.
-        val cy=code?.exactCenterY() ?: (artHeight*.5f)
-        val cx=code?.exactCenterX() ?: (w*.5f)
-        val scale=min(w/1080f,artHeight/1150f)
+        // Fit the crystal to the same safe workspace as the controls. Only
+        // the beam lengths use all four physical edges, even on a scrolled QR.
+        val cy=paneTop+(code?.exactCenterY() ?: (artHeight*.5f))
+        val cx=code?.exactCenterX() ?: (safe.left+areaWidth*.5f)
+        val scale=min(areaWidth/1080f,artHeight/1150f)
         val k=858f/625f
         rotation=tilt*(PI/180).toFloat()
-        halfWidth=w*.5f/(scale*k)
+        leftEdge=-cx/(scale*k)
+        rightEdge=(w-cx)/(scale*k)
         top=-cy/(scale*k)
         bottom=(h-cy)/(scale*k)
         brightness=when{shielded->.24f;code!=null->.56f;clear->.86f;else->.59f}

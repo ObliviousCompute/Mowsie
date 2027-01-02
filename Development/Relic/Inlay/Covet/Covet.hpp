@@ -136,7 +136,8 @@ public:
     Core::Quark SignQuark(Core::Hash field,Core::Key signer,Core::Key recipient,std::uint64_t salt,
                          const Core::Hash& parent,std::string_view text,std::uint32_t base=0,std::uint16_t cusp=1) const;
     Core::Quark SignInvite(Core::Hash field,Core::Key signer,Core::Key recipient,std::uint64_t salt,
-                          const Core::Hash& parent,std::uint32_t base=0,std::uint16_t cusp=1) const;
+                          const Core::Hash& parent,std::uint32_t base=0,std::uint16_t cusp=1,
+                          std::string_view memo={}) const;
     Core::Quark SignPrime(Core::Hash field,Core::Key signer,const Core::Hash& fundingChild,
                           const Core::Signature& fundingSignature,std::uint32_t base=0,std::uint16_t cusp=1) const;
     Core::Quark Advance(const LocalQuarkIntent& intent,const PersonalCell& cell);

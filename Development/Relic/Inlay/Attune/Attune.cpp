@@ -20,7 +20,7 @@ std::string EncodeShared(const SharedObject& item){
     return SharedKindName(item.Kind)+":"+item.Name+":"+Core::Hex(item.Address);
 }
 std::optional<SharedObject> FacetReference(const Core::Key& address,std::string_view name,SharedKind kind){
-    if(!Core::ValidPublicName(name)||name.find_first_not_of(' ')==name.npos||name.find(':')!=name.npos||address==Core::Key{})return {};
+    if(!Core::ValidPublicName(name)||name.find_first_not_of(' ')==name.npos||address==Core::Key{})return {};
     if(kind<SharedKind::Mowsie || kind>SharedKind::Worm)return {};
     Core::Bytes wire{static_cast<Core::Byte>('0'+static_cast<unsigned>(kind)),':'};
     wire.insert(wire.end(),name.begin(),name.end());wire.push_back(':');
@@ -36,7 +36,7 @@ std::optional<SharedObject> DecodeShared(std::string_view text){
     else if(text.starts_with("Mowsie:"))kind=SharedKind::Mowsie;
     else return {};
     text.remove_prefix(text.find(':')+1);
-    const auto split=text.find(':');if(split==text.npos||text.size()!=split+65)return {};
+    const auto split=text.rfind(':');if(split==text.npos||text.size()!=split+65)return {};
     auto bytes=FromHex(text.substr(split+1));if(!bytes||bytes->size()!=32)return {};
     return FacetReference(Prism::Prefix(*bytes),text.substr(0,split),kind);
 }
@@ -336,6 +336,11 @@ void Attune::RefreshHeartbeat(bool announce){
     else Geometry.SetSelfHeartbeat(Geometry.Pulse(*arc));
 }
 
+bool Attune::NeedsGluon(const Core::Hash& field,const Core::Key& recipient) const {
+    const auto& state=Geometry.Core.Fields().at(field).Current;
+    return !state.Latest(recipient) && !state.IsBirthState(recipient);
+}
+
 Core::Outcome Attune::Submit(Relic::LocalQuarkIntent intent){
     if(Geometry.Blocked(intent.Field) || Geometry.Blocked(intent.Recipient))return {Core::Notice::Irrelevant,{}, {},"Inactive Facet"};
     if(Geometry.Core.AwaitingReplacement(intent.Field) && Geometry.Facets.at(intent.Field).Type.Purge)throw Core::Fault(Core::ErrorKind::Continuum,"Field acquisition pending");
@@ -344,11 +349,16 @@ Core::Outcome Attune::Submit(Relic::LocalQuarkIntent intent){
     // An unsigned balance cannot establish a first spend after its funding
     // receipt rotates away. Reserve each credit until the recipient has a
     // signed frontier. A pending Gluon is not itself an acceptance.
-    if(!state.Latest(intent.Recipient) && !state.IsBirthState(intent.Recipient))
-        intent.Invite=true;
-    // The canonical Gluon uses the Tail. Never discard a memo or sign first.
-    if(intent.Invite && !intent.Text.empty())
-        throw std::invalid_argument("Not sent. Leave the message blank until the recipient joins this Field.");
+    intent.Invite=intent.Invite || NeedsGluon(intent.Field,intent.Recipient);
+    if(intent.Invite && !intent.Text.empty()){
+        if(static_cast<Core::Byte>(intent.Text.front())==Core::FacetMarker){
+            const auto* bytes=reinterpret_cast<const Core::Byte*>(intent.Text.data());
+            if(!DecodeEvidenceReference({bytes+1,intent.Text.size()-1}))
+                throw std::invalid_argument("Invalid Facet.");
+        }else if(intent.Text.size()>Core::GluonTextBytes || intent.Text.find('\0')!=std::string::npos ||
+                 !Core::ValidUtf8(intent.Text))
+            throw std::invalid_argument("Shorten the message for this first payment.");
+    }
     const auto bytes=Core::Packet::QuarkPacket(Custody.Advance(intent,Geometry.Personal(intent.Field,intent.Sender))).Encode();
     auto event=Geometry.CollectEconomic(WireFocus,bytes);
     if(!event.EconomicOutcome)throw std::runtime_error(event.Reason.empty()?"local evidence refused":event.Reason);

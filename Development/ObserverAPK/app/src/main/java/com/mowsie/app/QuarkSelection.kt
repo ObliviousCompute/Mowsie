@@ -7,13 +7,13 @@ internal class QuarkSelection(val field:FacetRow,val recipient:FacetRow,val unit
         val target=state.rows.firstOrNull{it.arc==recipient.arc}
         return when {
             current?.kind!="Field" || current.currency!=field.currency || current.name!=field.name ->
-                "Field changed. Reopen it to send."
+                "Reopen this Field."
             target==null || !target.person || target.name!=recipient.name ->
-                "Recipient changed. Choose a recipient again."
-            current.purging -> "Waiting for a replacement Singularity."
-            current.blocked || target.blocked -> "Blocked Facet. Nothing sent."
-            units !in 1L..(current.held?:0L) -> "Check your amount and balance."
-            !routed -> "No Scribe route yet. Nothing sent."
+                "Choose a recipient again."
+            current.purging -> "Field updating."
+            current.blocked || target.blocked -> "Facet blocked."
+            units !in 1L..(current.held?:0L) -> "Check the amount."
+            !routed -> "No Scribe available."
             else -> null
         }
     }

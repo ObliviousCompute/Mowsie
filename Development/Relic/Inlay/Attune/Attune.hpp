@@ -87,6 +87,7 @@ struct Attune {
     bool KillWorm(const Core::Key& arc);
     void SyncWorm(const Core::Hash& arc);
     void SaveSingularity(const Core::Hash& field);
+    bool NeedsGluon(const Core::Hash& field,const Core::Key& recipient) const;
     Core::Outcome Submit(Relic::LocalQuarkIntent intent);
     using Time=Relic::Prism::Time;
     void ServiceInterests(Time now=Relic::Prism::Clock::now());

@@ -2,6 +2,11 @@
 #include <algorithm>
 namespace Core {
 namespace {
+// FC kind : name : raw Arc, followed by zero padding. Only colon-bearing
+// names need a length in the last pad byte; preserve every legacy Tail.
+constexpr std::size_t NameStart=3, MaxName=16, FacetOverhead=NameStart+1+ArcBytes;
+// Even the longest name leaves room for FD and the colon length byte.
+static_assert(FacetOverhead+MaxName < GluonTextBytes);
 TailData Commitment(Byte marker,std::string_view domain,std::span<const Byte> raw) {
     const Hash digest=Digest(domain,raw);
     TailData data{};data[0]=marker;
@@ -24,29 +29,43 @@ TailData PrimeCommitment(const Signature& fundingSignature) {
     return Commitment(PrimeMarker,"OC:AMBER:FUNDINGSIGNATURE:2",fundingSignature);
 }
 std::span<const Byte> FacetPayload(const TailData& data){
-    if(data[0]!=FacetMarker)return {};
-    const auto sep=std::find(data.begin()+3,data.begin()+20,':');
-    if((data[1]<'1'||data[1]>'3')||data[2]!=':'||sep==data.begin()+20||
-       !ValidPublicName(std::string_view(reinterpret_cast<const char*>(data.data()+3),sep-data.begin()-3))||
-       std::all_of(sep+1,sep+33,[](Byte b){return !b;})||
-       std::any_of(sep+33,data.end(),[](Byte b){return b!=0;}))
+    // An invitation wraps the same FC record in FD. Both end at the
+    // last byte of the Tail, including the optional name length.
+    const auto payload=std::span(data).subspan(data[0]==GluonMarker ? 1 : 0);
+    if(payload[0]!=FacetMarker)return {};
+    // The Arc can contain both ':' and trailing zeroes. Never search it backwards.
+    const std::string_view prefix(reinterpret_cast<const char*>(payload.data()+NameStart),MaxName+1);
+    const auto length=payload.back() ? std::size_t{payload.back()} : prefix.find(':');
+    if(length>MaxName || prefix[length]!=':' || payload[1]<'1' || payload[1]>'3' || payload[2]!=':')
         throw Fault(ErrorKind::Invalid,"invalid typed Facet");
-    return std::span<const Byte>(data).subspan(1,sep-data.begin()+32);
+    const auto name=prefix.substr(0,length);
+    const auto arc=payload.subspan(NameStart+length+1,ArcBytes);
+    const auto padding=payload.subspan(FacetOverhead+length);
+    if(!ValidPublicName(name) || (payload.back() && name.find(':')==name.npos) ||
+       std::ranges::all_of(arc,[](Byte b){return b==0;}) ||
+       std::any_of(padding.begin(),padding.end()-1,[](Byte b){return b!=0;}))
+        throw Fault(ErrorKind::Invalid,"invalid typed Facet");
+    return payload.subspan(1,FacetOverhead+length-1);
 }
 std::optional<std::string> ExtractInlineText(const TailData& data) {
     if(!FacetPayload(data).empty())return {};
-    if(data[0]==PrimeMarker || data[0]==GluonMarker)return std::nullopt;
-    const auto end=std::find(data.begin(),data.end(),Byte{0});
+    if(data[0]==PrimeMarker)return std::nullopt;
+    // No typed record: skip FD before checking UTF-8 and zero padding.
+    const auto begin=data.begin()+(data[0]==GluonMarker ? 1 : 0);
+    const auto end=std::find(begin,data.end(),Byte{0});
     if(std::any_of(end,data.end(),[](Byte b){return b!=0;}))
         throw Fault(ErrorKind::Invalid,"nonzero bytes after inline zero padding");
-    std::string result(data.begin(),end);
+    std::string result(begin,end);
     CheckText(result);
     if(result.empty())return std::nullopt;
     return result;
 }
 bool TextMatches(const TailData& data,std::string_view text) {
-    if(data[0]==PrimeMarker || data[0]==GluonMarker)return false;
-    try {return data==InlineTail(text);}
+    if(data[0]==PrimeMarker)return false;
+    try {
+        if(data[0]==GluonMarker)return ExtractInlineText(data)==text;
+        return data==InlineTail(text);
+    }
     catch(const Fault&){return false;}
 }
 Hash PrimeChild(const Hash& field,const Key& sender){Bytes data;Append(data,field);Append(data,sender);return Digest("OC:AMBER:GENESISCHILD:1",data);}
@@ -79,24 +98,39 @@ static Quark Build(const Hash& field, const Key& sender, const Key& recipient, s
     return {field, sender, recipient, parent, child, static_cast<std::uint32_t>(salt), base, cusp, content, {}};
 }
 
+static TailData MessageTail(std::string_view message,bool invite) {
+    TailData content{};
+    if(invite)content[0]=GluonMarker;
+    auto payload=std::span(content).subspan(invite ? 1 : 0);
+    if(message.size()>payload.size())throw Fault(ErrorKind::Invalid,"message exceeds Tail capacity");
+    if(message.empty() || static_cast<Byte>(message.front())!=FacetMarker){
+        CheckText(message);
+        std::copy(message.begin(),message.end(),payload.begin());
+        return content;
+    }
+    if(message.size()<=FacetOverhead || message.size()>FacetOverhead+MaxName)
+        throw Fault(ErrorKind::Invalid,"wrong Facet length");
+    std::copy(message.begin(),message.end(),payload.begin());
+    const auto name=message.substr(NameStart,message.size()-FacetOverhead);
+    if(name.find(':')!=name.npos)content.back()=static_cast<Byte>(name.size());
+    if(FacetPayload(content).size()+1!=message.size())throw Fault(ErrorKind::Invalid,"wrong Facet length");
+    return content;
+}
+
 Quark Quark::Prepare(const Hash& field,const Key& sender,const Key& recipient,
                   std::uint64_t salt,const Hash& parent,std::string_view message,std::uint32_t base,std::uint16_t cusp){
     if(salt>UINT32_MAX)throw Fault(ErrorKind::Overflow,"Quark Mass exceeds 4 bytes");
     if(sender!=recipient && salt==0)throw Fault(ErrorKind::Invalid,"zero Salt requires self-directed Quark");
-    TailData content{};
-    if(!message.empty()&&static_cast<Byte>(message.front())==FacetMarker){
-        if(message.size()>content.size())throw Fault(ErrorKind::Invalid,"oversized Facet");
-        std::copy(message.begin(),message.end(),content.begin());
-        if(FacetPayload(content).size()+1!=message.size())throw Fault(ErrorKind::Invalid,"wrong Facet length");
-    }else content=InlineTail(message);
+    const auto content=MessageTail(message,false);
     return Build(field, sender, recipient, salt, parent, content, base, cusp);
 }
 Quark Quark::PrepareInvite(const Hash& field,const Key& sender,const Key& recipient,
-                        std::uint64_t salt,const Hash& parent,std::uint32_t base,std::uint16_t cusp) {
+                        std::uint64_t salt,const Hash& parent,std::uint32_t base,std::uint16_t cusp,
+                        std::string_view memo) {
     if(salt>UINT32_MAX)throw Fault(ErrorKind::Overflow,"Quark Mass exceeds 4 bytes");
     if(sender==recipient || salt==0)
         throw Fault(ErrorKind::Invalid,"Gluon needs a positive external recipient");
-    TailData content{};content[0]=GluonMarker;
+    const auto content=MessageTail(memo,true);
     return Build(field, sender, recipient, salt, parent, content, base, cusp);
 }
 bool IsGluon(const Quark& q) {return q.Tail[0]==GluonMarker;}

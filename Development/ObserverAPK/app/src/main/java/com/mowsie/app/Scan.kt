@@ -1,10 +1,7 @@
 package com.mowsie.app
 
 import android.Manifest
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.GradientDrawable
@@ -17,7 +14,6 @@ import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
 import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.RGBLuminanceSource
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -25,26 +21,38 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ZXing core, which Mowsie already uses for QR generation, does the decoding.
  * The preview is always stopped when the chamber is hidden or the app locks. */
 @Suppress("DEPRECATION")
-internal class ScanPage(private val Host: android.app.Activity, private val allowed: () -> Boolean) : FrameLayout(Host), TextureView.SurfaceTextureListener {
+internal class ScanPage(private val Host: android.app.Activity,flux:Flux,dismissed:String?,
+                        private val allowed: () -> Boolean) : FrameLayout(Host), TextureView.SurfaceTextureListener {
     private fun android.app.Activity.Dp(n: Float) = n * resources.displayMetrics.density
     private fun android.app.Activity.Dp(n: Int) = (Dp(n.toFloat()) + 0.5f).toInt()
     companion object { const val PermissionCode = 771 }
-    var OnPasteTap: (() -> Unit)? = null
+    var onFirstFrame:(()->Unit)?=null
+    var OnPickImage: (() -> Unit)? = null
     var OnRecognized: ((ScanIdentity) -> Unit)? = null
     // A TextureView preserves the camera's actual aspect ratio. Unlike a
     // SurfaceView it can be clipped by this rounded, square viewport on API 24.
-    private val Preview = TextureView(Host).apply { surfaceTextureListener = this@ScanPage }
+    // Only the visible TextureView is blended. ZXing always reads the
+    // original camera callback, never a screenshot or a filtered image.
+    private val pending=ScanGate(dismissed)
+    private val Preview = TextureView(Host).apply {
+        surfaceTextureListener=this@ScanPage
+        alpha=if(flux==Flux.Off)1f else .76f
+    }
     private val Viewfinder = FrameLayout(Host).apply {
         background = GradientDrawable().apply {
-            setColor(Color.parseColor("#122334"))
+            setColor(if(flux==Flux.Off)Color.rgb(18,35,52) else Color.TRANSPARENT)
             cornerRadius = Host.Dp(PRISM_RADIUS_DP).toFloat()
+        }
+        foreground=GradientDrawable().apply {
+            cornerRadius=Host.Dp(PRISM_RADIUS_DP).toFloat()
+            setStroke(Host.Dp(1),0x55bde1ff)
         }
         clipToOutline = true
         isClickable = true
         isFocusable = true
-        contentDescription = "Scan a Mowsie, Field or Worm. Tap to paste a copied QR."
+        contentDescription = "Scan a Mowsie, Field or Worm. Tap to choose a QR image."
         isSoundEffectsEnabled=false
-        setOnClickListener { OnPasteTap?.invoke() }
+        setOnClickListener { OnPickImage?.invoke() }
     }
     private var PreviewWidth = 0
     private var PreviewHeight = 0
@@ -81,20 +89,15 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
                 Canvas.drawCircle(width / 2f, height / 2f, Radius, Ring)
             }
         }, LayoutParams(-1, -1))
-        addView(Viewfinder, LayoutParams(Host.Dp(260), Host.Dp(260), Gravity.CENTER))
+        addView(Viewfinder, LayoutParams(-1,-1,Gravity.CENTER))
         addView(Status, LayoutParams(-1, Host.Dp(27), Gravity.BOTTOM).apply {
             bottomMargin = Host.Dp(1)
         })
     }
 
-    override fun onSizeChanged(W: Int, H: Int, OldW: Int, OldH: Int) {
-        super.onSizeChanged(W, H, OldW, OldH)
-        // Preserve a little chamber-blue space on every edge, including for
-        // small devices. The scanner processes the full, uncropped frame.
-        val Side = minOf(W - Host.Dp(28), H - Host.Dp(42)).coerceAtLeast(Host.Dp(100))
-        Viewfinder.layoutParams = LayoutParams(Side, Side, Gravity.CENTER).apply {
-            topMargin = -Host.Dp(7)
-        }
+    override fun onSizeChanged(W:Int,H:Int,OldW:Int,OldH:Int){
+        super.onSizeChanged(W,H,OldW,OldH)
+        FitPreview()
     }
 
     private fun FitPreview() {
@@ -117,12 +120,13 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
         Delivered = false
         Status.text = ""
         if (Host.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            Status.text = "Camera permission required"
+            Status.text = "Tap to choose a QR image."
             if (ask) Host.requestPermissions(arrayOf(Manifest.permission.CAMERA), PermissionCode)
         } else StartCamera()
     }
 
     fun Exit() {
+        foreground=null
         Shown = false
         Delivered = false
         StopCamera()
@@ -132,7 +136,7 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
     fun PermissionResult(Granted: Boolean) {
         if (!Shown) return
         if (Granted) { Status.text = ""; StartCamera() }
-        else Status.text = "Camera permission denied. Tap to paste a QR."
+        else Status.text = "Camera permission denied. Tap to choose a QR image."
     }
 
     override fun onSurfaceTextureAvailable(Texture: SurfaceTexture, W: Int, H: Int) { StartCamera() }
@@ -143,7 +147,16 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
         StopCamera()
         return true
     }
-    override fun onSurfaceTextureUpdated(Texture: SurfaceTexture) {}
+    override fun onSurfaceTextureUpdated(Texture: SurfaceTexture) {
+        // Wait out camera acquisition and the initial square resize. One
+        // pulse for this visit, never one per frame or autofocus restart.
+        val first=onFirstFrame ?: return
+        if(!Shown || Delivered || !allowed() || CameraDevice==null || Texture!==Preview.surfaceTexture)return
+        onFirstFrame=null
+        postOnAnimation {
+            if(Shown && !Delivered && isAttachedToWindow && allowed())first()
+        }
+    }
     override fun onDetachedFromWindow() {
         Exit()
         Worker.shutdownNow()
@@ -170,8 +183,9 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
                 Parameters.focusMode = Camera.Parameters.FOCUS_MODE_AUTO
             }
             Device.parameters = Parameters
-            PreviewWidth = Device.parameters.previewSize.width
-            PreviewHeight = Device.parameters.previewSize.height
+            val actual=Device.parameters.previewSize
+            PreviewWidth=actual.width
+            PreviewHeight=actual.height
             val Info = Camera.CameraInfo()
             Camera.getCameraInfo(Back, Info)
             val DisplayRotation = when (Host.windowManager.defaultDisplay.rotation) {
@@ -191,16 +205,19 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
                     android.os.SystemClock.elapsedRealtime() - LastDecodeAt < 180L) return@setPreviewCallback
                 LastDecodeAt = android.os.SystemClock.elapsedRealtime()
                 if (!Busy.compareAndSet(false, true)) return@setPreviewCallback
-                val Size = Source.parameters.previewSize
+                // Don't round-trip to the camera service during the pulse.
                 val Data = Bytes.copyOf()
-                val Width = Size.width
-                val Height = Size.height
+                val Width = actual.width
+                val Height = actual.height
                 val Rotate = RotationDegrees
                 Worker.execute {
                     try {
                         val Text = DecodeLuma(Data, Width, Height, Rotate)
                         val Found = Text?.let(ScanProtocol::Recognize)
-                        if (Found != null) post { Deliver(Found) }
+                        post {
+                            if(Shown && Source===CameraDevice && allowed() && pending.accept(Found) && Found!=null)
+                                Deliver(Found)
+                        }
                     } catch (_: Exception) { /* A non-QR frame is normal. */ }
                     finally { Busy.set(false) }
                 }
@@ -208,7 +225,7 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
             Device.startPreview()
         } catch (_: Exception) {
             StopCamera()
-            Status.text = "Camera unavailable. Tap to paste a QR."
+            Status.text = "Camera unavailable. Tap to choose a QR image."
         }
     }
 
@@ -243,48 +260,6 @@ internal class ScanPage(private val Host: android.app.Activity, private val allo
         }
         val Source = PlanarYUVLuminanceSource(Luma, W, H, 0, 0, W, H, false)
         return Decoder.decode(Source)
-    }
-
-    fun PasteQrImage() {
-        if (!Shown || Delivered) return
-        val Clipboard = Host.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val Item = Clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-        if (Item?.uri == null) {
-            val Ref = Item?.text?.toString()?.let(ScanProtocol::Recognize)
-            if (Ref == null) Status.text = "Copy a Mowsie, Field or Worm QR or text"
-            else Deliver(Ref)
-            return
-        }
-        try {
-            val Uri = Item.uri
-            val Bytes = Host.contentResolver.openInputStream(Uri)?.use { Stream ->
-                // A bounded stream is decoded once, below, with downsampling.
-                val Out = java.io.ByteArrayOutputStream()
-                val Buffer = ByteArray(16384)
-                while (true) {
-                    val Count = Stream.read(Buffer)
-                    if (Count < 0) break
-                    if (Out.size() + Count > 8_000_000) return@use null
-                    Out.write(Buffer, 0, Count)
-                }
-                Out.toByteArray()
-            } ?: run { Status.text = "Unable to read QR image"; return }
-            val Options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(Bytes, 0, Bytes.size, Options)
-            var Scale = 1
-            while (maxOf(Options.outWidth, Options.outHeight) / Scale > 1600) Scale *= 2
-            val Bitmap = BitmapFactory.decodeByteArray(Bytes, 0, Bytes.size,
-                BitmapFactory.Options().apply { inSampleSize = Scale })
-                ?: run { Status.text = "Unable to read QR image"; return }
-            try {
-                val Pixels = IntArray(Bitmap.width * Bitmap.height)
-                Bitmap.getPixels(Pixels, 0, Bitmap.width, 0, 0, Bitmap.width, Bitmap.height)
-                val Source = RGBLuminanceSource(Bitmap.width, Bitmap.height, Pixels)
-                // Camera frames run on the worker. Clipboard decoding owns a separate reader.
-                QrDecoder().decode(Source)?.let(ScanProtocol::Recognize)?.let { Deliver(it); return }
-                Status.text = "Use a Mowsie, Field or Worm QR"
-            } finally { Bitmap.recycle() }
-        } catch (_: Exception) { Status.text = "No readable QR" }
     }
 
     private fun Deliver(Identity: ScanIdentity) {

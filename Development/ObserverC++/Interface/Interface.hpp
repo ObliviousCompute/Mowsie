@@ -221,7 +221,9 @@ struct Interface : Relic::Attune {
     Time NextTraceReport=Time::min(),NextChunkReport=Time::min();
     std::size_t LimitedChunks=0;
     void MatrixAppend(std::string entry);
+    std::string TraceSnapshot() const;
     void CopyMatrixLog();
+    void SaveTrace();
     int CachedFieldColumns=2,CachedFieldCapacity=4;
     bool FieldCreating=false;
     int FieldCreateFocus=0; // 0 Cancel; 1 text frame; 2 Field; 3 Salt; 4 Amount

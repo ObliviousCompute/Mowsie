@@ -169,6 +169,13 @@ JNIEXPORT jbyteArray JNICALL JNI(sync)(JNIEnv* e,jobject,jbyteArray id){
 JNIEXPORT jbyteArray JNICALL JNI(scale)(JNIEnv* e,jobject,jbyteArray id,jbyteArray to){
     return call(e,[&]{ active().Scale(Phone::Key(readBytes(e,id)),Phone::Key(readBytes(e,to)));return bytes(e,""); });
 }
+// Display hint only. Submit rechecks the actual frontier before signing.
+JNIEXPORT jint JNICALL JNI(memoLimit)(JNIEnv* e,jobject,jbyteArray field,jbyteArray to){
+    try{
+        std::lock_guard lock(guard);
+        return static_cast<jint>(active().MemoLimit(Phone::Key(readBytes(e,field)),Phone::Key(readBytes(e,to))));
+    }catch(...){return Core::GluonTextBytes;}
+}
 JNIEXPORT jbyteArray JNICALL JNI(send)(JNIEnv* e,jobject,jbyteArray field,jbyteArray to,jlong amount,jbyteArray text){
     return call(e,[&]{ active().Send(Phone::Key(readBytes(e,field)),Phone::Key(readBytes(e,to)),amount,readBytes(e,text));return bytes(e,""); });
 }

@@ -274,6 +274,9 @@ namespace Mowsie {
                 Pending.erase(0,count);
             }else {
                 Pending.erase(0,1);
+                if(a==19 && Tab==0 && TraceOpen && !TraceEditing && !ColorsEditing){
+                    SaveTrace();continue; // Ctrl+S; never triggered by bracketed paste
+                }
                 if(a==5){Key("charms");continue;} // Ctrl+E
                 if(a==3){Key("quit");continue;}
                 if(a==21){Key("clear");continue;}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Mowsie VERSION 0.0.3 LANGUAGES CXX)
+project(Mowsie VERSION 0.0.4 LANGUAGES CXX)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 find_library(SODIUM_LIBRARY NAMES sodium libsodium libsodium.so.23 REQUIRED)
 # Core links only to fundamental primitives, never the private identity or lifecycle implementation.

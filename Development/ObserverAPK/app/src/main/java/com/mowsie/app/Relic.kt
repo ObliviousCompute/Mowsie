@@ -37,6 +37,7 @@ internal object Relic {
     external fun purge(id: ByteArray, cusp: Int): ByteArray
     external fun sync(id: ByteArray): ByteArray
     external fun scale(id: ByteArray, to: ByteArray): ByteArray
+    external fun memoLimit(id:ByteArray,to:ByteArray):Int
     external fun send(id: ByteArray, to: ByteArray, amount: Long, text: ByteArray): ByteArray
 
     private fun tail(arc:String,sender:String,body:String,kind:String,units:Long?=null)=
@@ -75,11 +76,11 @@ internal data class TailRow(val arc:String, val sender:String, val text:String, 
                            val kind:String, val units:Long?) {
     val summary get()=facet?.Name?:text
     fun type(source:FacetRow)=when {
-        kind=="Quark" || kind=="AntiMatter" -> kind
-        source.person -> "Mowsie"
+        kind=="Quark" || kind=="Scale" || kind=="AntiMatter" -> kind
         else -> source.kind
     }
     fun preview(source:FacetRow):String {
+        if(kind=="Scale")return "Worm invitation"
         if(kind!="Quark" || units==null || units==0L)return summary
         val sign=if(units>0)"+" else "−"
         return (sign+SaltInput.group(kotlin.math.abs(units))+" "+source.currency).trimEnd()

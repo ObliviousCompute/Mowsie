@@ -4,16 +4,11 @@ package com.mowsie.app
 internal data class ShellState(val capacity:Int=5, val seats:Map<String,Boolean> = emptyMap()){
     val count get()=seats.size
     fun reserved(arc:String)=seats[arc]==true
-    fun status(row:FacetRow,connected:Boolean):String {
-        if(row.blocked)return "Blocked"
-        if(row.info=="Excluded")return "Shunned"
-        val chosen=reserved(row.arc)
-        val role=if(chosen)"Chosen" else "Nomadic"
-        return role+when {
-            !connected -> ""
-            row.info=="Live" -> " · Live"
-            else -> ""
-        }
+    fun status(row:FacetRow)=when{
+        row.blocked -> "Blocked"
+        row.info=="Excluded" -> "Shunned"
+        reserved(row.arc) -> "Chosen"
+        else -> "Nomadic"
     }
     fun action(arc:String,inside:Boolean):Boolean? {
         if(inside==reserved(arc))return null

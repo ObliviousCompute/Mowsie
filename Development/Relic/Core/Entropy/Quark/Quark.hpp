@@ -17,6 +17,7 @@ inline constexpr Byte FacetMarker=0xfc;
 std::span<const Byte> FacetPayload(const TailData& data);
 inline constexpr Byte PrimeMarker=0xfe;
 inline constexpr Byte GluonMarker=0xfd; // signed invitation, same 256-byte Quark
+inline constexpr std::size_t GluonTextBytes=InlineTextBytes-1; // FD + optional UTF-8
 TailData InlineTail(std::string_view text);
 TailData PrimeCommitment(const Signature& fundingSignature);
 std::optional<std::string> ExtractInlineText(const TailData& data);
@@ -44,7 +45,8 @@ struct Quark {
     static Quark Prepare(const Hash& field,const Key& sender,const Key& recipient,
                       std::uint64_t salt,const Hash& parent,std::string_view message,std::uint32_t base=0,std::uint16_t cusp=1);
     static Quark PrepareInvite(const Hash& field,const Key& sender,const Key& recipient,
-                            std::uint64_t salt,const Hash& parent,std::uint32_t base=0,std::uint16_t cusp=1);
+                            std::uint64_t salt,const Hash& parent,std::uint32_t base=0,std::uint16_t cusp=1,
+                            std::string_view memo={});
     // Invitation acceptance and first funding use the same self-directed receipt.
     static Quark PreparePrime(const Hash& field,const Key& sender,const Hash& fundingChild,
                                const Signature& fundingSignature,std::uint32_t base=0,std::uint16_t cusp=1);

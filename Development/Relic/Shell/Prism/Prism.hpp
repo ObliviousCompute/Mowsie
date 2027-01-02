@@ -106,7 +106,7 @@ struct Heartbeat {
     Core::Key Arc{};
     std::string Name;
     std::optional<std::uint8_t> Utilization;
-    bool Valid() const { return Arc != Core::Key{} && (!Utilization || (*Utilization<=100 && Core::ValidPublicName(Name) && Name.find(':')==Name.npos)); }
+    bool Valid() const { return Arc != Core::Key{} && (!Utilization || (*Utilization<=100 && Core::ValidPublicName(Name))); }
     Core::Bytes Wire() const;
     static std::optional<Heartbeat> Decode(std::span<const Core::Byte> bytes);
 };
@@ -317,6 +317,11 @@ private:
     static void Expire(Seed& leases,Time now);
     Seed BlinkProbes; // Transient suppression only. Never a route or a Facet.
     Seed BlinkAnnouncements;
+    // A cursor is neither a learned route nor a claim that the probe succeeded.
+    // Keep it past the 65.536 s send cooldown, never across a restart.
+    struct Referral {Origin Last;Time Until;};
+    std::map<Origin,Referral> BlinkTurns;
+    void TrimBlinks(Time now);
     std::vector<Origin> Candidates(Time now) const;
     std::vector<Origin> Bootstrap; // Initial coordinates, not observed leases.
     void TrimOrigins();

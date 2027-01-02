@@ -15,11 +15,8 @@ void Quark::Verify() const {
     if(Parent==Hash{} && !IsRoot())throw Fault(ErrorKind::Invalid,"invalid parentless root");
     if(Salt==0 && Tail[0]!=PrimeMarker && !IsRoot())throw Fault(ErrorKind::Invalid,"zero expenditure requires funding or new root");
     if(Sender!=Recipient && Salt==0)throw Fault(ErrorKind::Invalid,"zero Salt requires a self-directed Quark");
-    if(Tail[0]!=PrimeMarker && Tail[0]!=GluonMarker)
-        (void)ExtractInlineText(Tail);
-    if(Tail[0]==GluonMarker &&
-       (Sender==Recipient || Salt==0 ||
-        std::any_of(Tail.begin()+1,Tail.end(),[](Byte b){return b!=0;})))
+    if(Tail[0]!=PrimeMarker)(void)ExtractInlineText(Tail);
+    if(Tail[0]==GluonMarker && (Sender==Recipient || Salt==0))
         throw Fault(ErrorKind::Invalid,"noncanonical Gluon invitation Tail");
     if(Tail[0]==PrimeMarker && (Sender!=Recipient || Salt!=0))
         throw Fault(ErrorKind::Invalid,"Prime commitment requires zero self-Quark");

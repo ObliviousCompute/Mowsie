@@ -1,4 +1,16 @@
-# First-credit regression tests
+# 0.0.4 invitation checks
+
+From the repository root, with the same Linux requirements as below:
+
+```sh
+python3 Development/Tests/invitations.py /path/to/cmake-build
+```
+
+These 15 cases cover blank and signed first memos, the UTF-8 boundary before signing, Mowsie, Worm and Field Facets, and relay recovery. Each test runs in a temporary network namespace with only loopback. The test address 192.0.2.1 is assigned to that interface inside the namespace.
+
+The 0.0.3 suite below is retained as a compatibility reference. Its FirstCredit assertion that even a short first memo must be refused is intentionally incompatible with 0.0.4. The new suite is separate, not a claim that all historical scenarios passed.
+
+## Historical 0.0.3 first-credit regression tests
 
 With a native Linux build of Development and the OpenSSL and libsodium development packages installed, run:
 

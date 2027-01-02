@@ -58,10 +58,17 @@ const std::string* Prism::NameFor(const Core::Key& arc) const {
 }
 void Prism::SetOriginCapacity(std::size_t count){
     if(count<1 || count>999)throw std::runtime_error("Origins must be 1..999");
-    OriginLimit=count;TrimOrigins();RefreshShell(Clock::now());
+    OriginLimit=count;TrimOrigins();TrimBlinks(Clock::now());RefreshShell(Clock::now());
 }
 void Prism::Expire(Seed& leases,Time now){
     std::erase_if(leases,[now](const auto& item){return now>=item.second;});
+}
+void Prism::TrimBlinks(Time now){
+    std::erase_if(BlinkTurns,[now](const auto& row){return now>=row.second.Until;});
+    while(BlinkTurns.size()>OriginLimit){
+        const auto first=std::ranges::min_element(BlinkTurns,{},[](const auto& row){return row.second.Until;});
+        BlinkTurns.erase(first);
+    }
 }
 void Prism::TrimOrigins(){
     const auto now=Clock::now();
@@ -197,7 +204,7 @@ bool Prism::Sweep(Time now){
     bool privateChanged=!ExpireWorms().empty();
     HealCache(now);
     std::erase_if(Bevels,[&](const auto& item){return now>=item.second.Line;});
-    Expire(Origins,now);Expire(BlinkProbes,now);Expire(BlinkAnnouncements,now);
+    Expire(Origins,now);Expire(BlinkProbes,now);Expire(BlinkAnnouncements,now);TrimBlinks(now);
     RefreshShell(now);
     for(auto it=Facets.begin();it!=Facets.end();){
         auto& facet=it->second;
@@ -813,6 +820,15 @@ static void AppendTail(std::vector<Prism::Tail>& tails,Prism::Tail entry,std::si
 static bool Concerns(const Core::Quark& receipt,std::span<const Core::Key> ours){
     return std::ranges::find(ours,receipt.Sender)!=ours.end() || std::ranges::find(ours,receipt.Recipient)!=ours.end();
 }
+static bool RememberReceipt(std::vector<Prism::Tail>& tails,const Core::Hash& arc,
+                            const Core::Quark& q,std::size_t limit){
+    if(std::ranges::any_of(tails,[&](const Prism::Tail& tail){
+        const auto* saved=std::get_if<Core::Quark>(&tail.Evidence);
+        return tail.Arc==arc && saved && saved->Child==q.Child;
+    }))return false;
+    AppendTail(tails,{arc,q},limit);
+    return true;
+}
 // No limit for the transient display. Only bounded, retained evidence is persisted.
 static bool Fill(const Core::Singularity& state,std::span<const Core::Key> ours,
                  std::vector<Prism::Tail>& tails,std::size_t limit=0,std::span<const Core::Hash> previous={}){
@@ -822,12 +838,7 @@ static bool Fill(const Core::Singularity& state,std::span<const Core::Key> ours,
         const auto& q=*cell.Receipt;
         if(!Concerns(q,ours))continue;
         if(std::ranges::binary_search(previous,q.Child))continue;
-        if(std::ranges::any_of(tails,[&](const Prism::Tail& tail){
-            const auto* saved=std::get_if<Core::Quark>(&tail.Evidence);
-            return tail.Arc==arc && saved && saved->Child==q.Child;
-        }))continue;
-        AppendTail(tails,{arc,q},limit);
-        changed=true;
+        if(RememberReceipt(tails,arc,q,limit))changed=true;
     }
     for(const auto& [sender,proof]:state.Annihilations){
         if(std::ranges::any_of(tails,[&](const Prism::Tail& tail){
@@ -1040,13 +1051,23 @@ const PersonalCell& Prism::Personal(Core::Hash field,Core::Key owner){
 }
 Core::Outcome Prism::Activate(Core::Hash field){
     Core::Outcome result{Core::Notice::EvidenceOnly,{}, {},""};
+    bool remembered=false;
     for(const auto& key:Custody.Signers(field))while(true){
-        const auto q=Custody.Excite(field,key,Personal(field,key));if(!q)break;
+        const auto& cell=Personal(field,key);
+        const auto q=Custody.Excite(field,key,cell);if(!q)break;
+        // A sender can advance again before we join. Keep the signed
+        // invitation that this Prime will consume, not the latest String.
+        const auto invitation=cell.Invitation;
         auto packet=Core::Packet::QuarkPacket(*q);auto admitted=Core.Observe(packet,false);
         if(admitted.Result!=Core::Notice::Advanced)break;
         ++fieldRevision;
         result.Result=Core::Notice::Advanced;result.Outbox.push_back(std::move(packet));result.Fingerprint=admitted.Fingerprint;
+        if(TailCapacity && invitation && invitation->Tail[1] && !Blocked(field)){
+            if(RememberReceipt(History,field,*invitation,TailCapacity))remembered=true;
+        }
     }
+    if(remembered)try{Persist(false);}
+    catch(const std::exception& error){std::cerr<<"Gluon memo capture: "<<error.what()<<'\n';}
     for(const auto& key:Custody.IdentityKeys())(void)Personal(field,key);
     return result;
 }

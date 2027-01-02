@@ -605,7 +605,7 @@ namespace Mowsie {
     static int TailHeight(const Relic::Prism::Tail& tail){
         const auto* message=std::get_if<Relic::WormMessage>(&tail.Evidence);
         if(message&&message->Kind==Relic::WormKind::Scale)return 4;
-        if(auto q=std::get_if<Core::Quark>(&tail.Evidence);q&&q->Tail[0]==Core::FacetMarker)return 4;
+        if(auto q=std::get_if<Core::Quark>(&tail.Evidence);q&&!Core::FacetPayload(q->Tail).empty())return 4;
         return message && message->Kind!=Relic::WormKind::Text && message->Kind!=Relic::WormKind::Binary &&
             Relic::DecodeEvidenceReference(message->Payload)?4:2;
     }

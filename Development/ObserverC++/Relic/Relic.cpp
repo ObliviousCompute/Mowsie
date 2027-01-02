@@ -67,7 +67,7 @@ namespace Mowsie {
         NameCursor=StageName.size();
     }
     void Interface::CommitNameEdit() {
-        if(!Core::ValidPublicName(StageName)||StageName.find(':')!=std::string::npos){Note("Use 1–16 bytes without colons");return;}
+        if(!Core::ValidPublicName(StageName)){Note("Use 1–16 UTF-8 bytes");return;}
         const auto key=*Custody.PublicArc();
         Custody.RenameIdentity(key,StageName);Geometry.SetName(key,StageName);
         Settings.MowsieName=StageName;Recite();SaveSettings();

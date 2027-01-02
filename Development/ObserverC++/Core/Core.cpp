@@ -2,6 +2,9 @@
 #include "ObserverC++/Interface/Interface.hpp"
 #include "ObserverC++/Lens/Window/Window.hpp"
 #include <ctime>
+#include <cstdlib>
+#include <cerrno>
+#include <unistd.h>
 
 namespace Mowsie {
 
@@ -245,8 +248,9 @@ void Interface::MatrixCopy(std::string_view data){
     MatrixAppend(ok?"Copied":"Copy failed");
 }
 
+static constexpr std::size_t TraceCapacity=500;
+
 void Interface::MatrixAppend(std::string entry){
-    if(!TraceOpen)return;
     // A bounded diagnostic recording, not an economic ledger. Use wall-clock
     // time only for operator correlation across computers, never admissibility.
     const auto now=Relic::Hex::Wall::now();
@@ -260,16 +264,40 @@ void Interface::MatrixAppend(std::string entry){
     // size limits; never silently discard the beginning during Copy.
     if(entry.size()>108)entry.resize(108);
     FieldMatrixLog.emplace_back(std::string(clock)+"  "+entry);
-    if(FieldMatrixLog.size()>500)FieldMatrixLog.pop_front();
+    if(FieldMatrixLog.size()>TraceCapacity)FieldMatrixLog.pop_front();
 }
 
-void Interface::CopyMatrixLog(){
+std::string Interface::TraceSnapshot() const {
     // Copy the entire bounded recording, without silently truncating older
     // lines. Terminal clipboard support/size limits remain external.
     std::string data;
     const auto& snapshot=MatrixFrozen?FieldMatrixFrozen:FieldMatrixLog;
     for(const auto& line:snapshot)data+=line+'\n';
-    MatrixCopy(data);
+    return data;
+}
+
+void Interface::CopyMatrixLog(){MatrixCopy(TraceSnapshot());}
+
+void Interface::SaveTrace(){
+    // Manual export only. Unique 0600 files; never overwrite an earlier trace.
+    const auto data=TraceSnapshot();
+    const char* home=std::getenv("HOME");
+    if(data.empty() || !home || *home!='/'){Note("Trace not saved");return;}
+    std::string path=std::string(home)+"/Mowsie-Trace-XXXXXX.txt";
+    const int fd=::mkstemps(path.data(),4);
+    if(fd<0){Note("Cannot create Trace file");return;}
+    std::size_t offset=0;
+    while(offset<data.size()){
+        const auto n=::write(fd,data.data()+offset,data.size()-offset);
+        if(n<0 && errno==EINTR)continue;
+        if(n<=0)break;
+        offset+=static_cast<std::size_t>(n);
+    }
+    if(::close(fd)!=0 || offset!=data.size()){
+        ::unlink(path.c_str());Note("Trace write failed");return;
+    }
+    const auto result="Saved ~/"+path.substr(path.rfind('/')+1);
+    Note(result);MatrixAppend(result);
 }
 
 void Interface::RenderTrace(Canvas& c){
@@ -280,9 +308,22 @@ void Interface::RenderTrace(Canvas& c){
         const auto now=Clock::now();
         const bool flash=now<TraceFlashUntil;
         const bool inside=flash||(InPage&&FieldMatrixFocus==2);
+        const auto rail=inside?T::Primary:T::HeaderBorder;
         c.Panel(frameY,bottom,"",inside);
-        c.TopNotch(frameY,"  Trace  ",flash||(InPage&&FieldMatrixFocus==1),
-                   inside?T::Primary:T::HeaderBorder,25);
+        c.TopNotch(frameY,"  Trace  ",flash||(InPage&&FieldMatrixFocus==1),rail,25);
+        // Mirror Shell’s corner cutouts above the frame. Leave the center
+        // notch, its underline and the first log row in their original cells.
+        const std::string version="v" MOWSIE_VERSION;
+        const auto count=std::to_string(FieldMatrixLog.size())+"/"+std::to_string(TraceCapacity);
+        const int corner=std::max({13,Window::Cells(version)+2,Window::Cells(count)+2});
+        const auto blank=std::string(corner,' ');
+        const auto edge=Canvas::Repeat("─",corner-1);
+        c.Put(frameY,1,blank+"╭",rail);
+        c.Put(frameY,w-corner,"╮"+blank,rail);
+        c.Put(frameY+1,1,"╭"+edge+"╯",rail);
+        c.Put(frameY+1,w-corner,"╰"+edge+"╮",rail);
+        c.PutSlot(frameY,1+(corner-Window::Cells(version))/2,version,Palette::SecondaryInactive);
+        c.PutSlot(frameY,w-corner+1+(corner-Window::Cells(count))/2,count,Palette::SecondaryInactive);
         Window::Inset(c,y,x,first-x,Palette::SecondaryBorder);
         Window::Inset(c,y,first+groupWidth,w-first-groupWidth+1,Palette::SecondaryBorder);
         constexpr std::string_view labels[TraceControls]={"Origins","Dust","Align","Tails","Shards","Scribes"};

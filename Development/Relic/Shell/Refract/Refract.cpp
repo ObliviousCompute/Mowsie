@@ -207,9 +207,21 @@ void Refract::Introduce(const Origin& from,bool announce){
     if(sent.contains(from) || sent.size()>=prism.OriginLimit)return;
     sent[from]=now+Prism::Discovery;
     if(announce)Announce(from);
-    for(const auto& peer:prism.Candidates(now))if(Blinkable(peer,from)){
-        TrySend(peer.Bytes,from);
-        break;
+    // A successful UDP send to the requester tells us nothing about direct
+    // reachability between peers. Start ranked, then advance per requester.
+    // Re-evaluate eligibility on every turn, including private network scope.
+    auto choices=prism.Candidates(now);
+    std::erase_if(choices,[&](const auto& peer){return !Blinkable(peer,from);});
+    if(choices.empty())return;
+    auto next=choices.begin();
+    auto& turns=prism.BlinkTurns;
+    if(auto it=turns.find(from);it!=turns.end() && now<it->second.Until){
+        auto previous=std::ranges::find(choices,it->second.Last);
+        if(previous!=choices.end() && ++previous!=choices.end())next=previous;
+    }
+    if(TrySend(next->Bytes,from)){
+        turns[from]={*next,now+Prism::FacetLifetime};
+        prism.TrimBlinks(now);
     }
 }
 void Refract::Greet(std::span<const Core::Byte> bytes,const Origin& from){

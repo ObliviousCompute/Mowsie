@@ -33,6 +33,8 @@ namespace Mowsie {
         Bind=std::move(bind);
         Custody.RenameIdentity(*Custody.PublicArc(),Settings.MowsieName);
         OpenNetwork(Bind,Listen);
+        // Capture startup traffic too; TraceOpen controls only presentation.
+        Udp->Monitor(true);
         LastSample=Clock::now();
         Udp->Limit(Settings.RelayBytesPerSecond);
 
@@ -44,8 +46,10 @@ namespace Mowsie {
             const auto binary=std::filesystem::read_symlink("/proc/self/exe",error);
             Conjure(error?std::filesystem::path("Invoke"):binary.parent_path()/"Invoke");
         }
-        // Optional one-shot LAN contacts for routers that hide peers behind hairpin NAT.
-        if(Settings.Scribe)if(const char* peers=std::getenv("MOWSIE_LAN_PEERS")){
+        // An explicit local seed works for ordinary Observers too. Announce
+        // once in the current role; only a reply can establish a live Scribe.
+        // Never infer a LAN address from a public Blink behind hairpin NAT.
+        if(const char* peers=std::getenv("MOWSIE_LAN_PEERS")){
             std::istringstream input(peers);
             for(std::string ip;input>>ip;){
                 const Relic::Origin peer{ip,42424};
@@ -88,7 +92,6 @@ namespace Mowsie {
 
     void Interface::Tick(Clock::time_point now) {
         if(Udp){
-            Udp->Monitor(TraceOpen);
             for(const auto& event:Udp->Drain())MatrixAppend(std::string(event.Action)+" "+std::string(Relic::Refract::Label(event.Type))+" "+std::to_string(event.Size)+" B  "+event.Endpoint.Text());
         }
         const bool sample=now-LastSample>=Flux<6>;
@@ -105,7 +108,7 @@ namespace Mowsie {
             if(Relic::Hex::Due(NextRank,now,Flux<4>))ScribeRank=std::exchange(RankAccum,{});
             OriginRates=rate(traffic.Other);TotalRates=rate(traffic.Total);
         }
-        if(Udp && TraceOpen && Relic::Hex::Due(NextTraceReport,now,Flux<4>)){
+        if(Udp && Relic::Hex::Due(NextTraceReport,now,Flux<4>)){
             const auto& traffic=Udp->TrafficTotals();
             MatrixAppend("LOCAL "+std::string(Geometry.ScribeOn()?"Scribe":"Mowsie")+" "+Bind+":"+std::to_string(Listen)+
                 " Shell="+std::to_string(Geometry.Shell().size())+" Facets="+std::to_string(Geometry.FacetCount()));
@@ -118,7 +121,7 @@ namespace Mowsie {
                 " Pending="+std::to_string(WireFocus.Pending())+" B Origins="+std::to_string(Geometry.Size()));
         }
         if(Relic::Hex::Due(NextChunkReport,now,Flux<5>)){
-            if(LimitedChunks && TraceOpen)MatrixAppend("RX BUCKET FULL  ignored="+std::to_string(LimitedChunks)+" fragments");
+            if(LimitedChunks)MatrixAppend("RX BUCKET FULL  ignored="+std::to_string(LimitedChunks)+" fragments");
             LimitedChunks=0;
         }
         if(sample){
@@ -165,10 +168,10 @@ namespace Mowsie {
     Relic::Attune::ViewEvents Interface::Events(){
         ViewEvents view;
         view.Note=[this](std::string text){Note(std::move(text));};
-        view.Diagnostic=[this](std::string text){if(TraceOpen)MatrixAppend(std::move(text));};
+        view.Diagnostic=[this](std::string text){MatrixAppend(std::move(text));};
         view.Field=[this](Core::Hash field){ShowRememberedField(field);};
         view.Conversation=[this](const Relic::WormEvent& event,const Relic::Origin& from){
-            if(TraceOpen && event.Type!=Relic::WormEvent::Kind::OtherPacket){
+            if(event.Type!=Relic::WormEvent::Kind::OtherPacket){
                 const char* verdict="Ignored";
                 switch(event.Type){
                 case Relic::WormEvent::Kind::Invited:verdict="Invited";break;
@@ -215,40 +218,36 @@ namespace Mowsie {
             switch(observed.Type){
                 case Relic::EvidenceEvent::Kind::Economic: {
                     const auto& outcome=*observed.EconomicOutcome;
-                    if(TraceOpen){
-                        const char* action="Other";
-                        switch(outcome.Result){
-                            case Core::Notice::StartingPoint:action="StartingPoint";break;
-                            case Core::Notice::Advanced:action="Advanced";break;
-                            case Core::Notice::Collapsed:action="Collapsed";break;
-                            case Core::Notice::Duplicate:action="Duplicate";break;
-                            case Core::Notice::Deferred:action="Deferred";break;
-                            case Core::Notice::EvidenceOnly:action="EvidenceOnly";break;
-                            case Core::Notice::NoField:action="NoField";break;
-                            case Core::Notice::Irrelevant:action="Irrelevant";break;
-                            case Core::Notice::ArcAnswered:action="ArcAnswered";break;
-                            case Core::Notice::Dormant:action="Dormant";break;
-                            case Core::Notice::SnapshotMatched:action="Matched";break;
-                            default:break;
-                        }
-                        MatrixAppend(std::string("RX ")+action+"  "+
-                            (observed.EconomicField?Hex(*observed.EconomicField).substr(0,12):"unknown Field")+
-                            "  "+from.Text()+
-                            (observed.ReassembledBytes?"  reassembled="+std::to_string(observed.ReassembledBytes):"")+
-                            (outcome.Reason.empty()?"":"  "+outcome.Reason));
+                    const char* action="Other";
+                    switch(outcome.Result){
+                        case Core::Notice::StartingPoint:action="StartingPoint";break;
+                        case Core::Notice::Advanced:action="Advanced";break;
+                        case Core::Notice::Collapsed:action="Collapsed";break;
+                        case Core::Notice::Duplicate:action="Duplicate";break;
+                        case Core::Notice::Deferred:action="Deferred";break;
+                        case Core::Notice::EvidenceOnly:action="EvidenceOnly";break;
+                        case Core::Notice::NoField:action="NoField";break;
+                        case Core::Notice::Irrelevant:action="Irrelevant";break;
+                        case Core::Notice::ArcAnswered:action="ArcAnswered";break;
+                        case Core::Notice::Dormant:action="Dormant";break;
+                        case Core::Notice::SnapshotMatched:action="Matched";break;
+                        default:break;
                     }
+                    MatrixAppend(std::string("RX ")+action+"  "+
+                        (observed.EconomicField?Hex(*observed.EconomicField).substr(0,12):"unknown Field")+
+                        "  "+from.Text()+
+                        (observed.ReassembledBytes?"  reassembled="+std::to_string(observed.ReassembledBytes):"")+
+                        (outcome.Reason.empty()?"":"  "+outcome.Reason));
                     break;
                 }
                 case Relic::EvidenceEvent::Kind::Rejected:
-                    // Matrix is an opt-in bounded diagnostic window. Keep normal
-                    // status notifications quiet under unauthenticated traffic.
-                    if(TraceOpen)
-                        MatrixAppend("RX REJECT  "+from.Text()+
-                            "  bytes="+std::to_string(size)+"  "+observed.Reason);
+                    // Keep diagnostic rejects out of normal status notifications.
+                    MatrixAppend("RX REJECT  "+from.Text()+
+                        "  bytes="+std::to_string(size)+"  "+observed.Reason);
                     break;
                 case Relic::EvidenceEvent::Kind::Fragment:
                     if(observed.Reason=="Singularity assembly capacity full")++LimitedChunks;
-                    else if(TraceOpen && observed.Reason=="Singularity bucket opened" &&
+                    else if(observed.Reason=="Singularity bucket opened" &&
                             observed.EconomicField)
                         MatrixAppend("RX BUCKET OPEN  "+Hex(*observed.EconomicField).substr(0,12)+
                             "  "+from.Text());
